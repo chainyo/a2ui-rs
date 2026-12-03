@@ -4,7 +4,6 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    versioning-strategy: increase
     assignees:
       - chainyo
     commit-message:

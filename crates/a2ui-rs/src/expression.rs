@@ -71,7 +71,13 @@ pub enum ParseError {
     /// The expression has extra characters.
     #[error("Unexpected characters in expression")]
     UnexpectedCharacters,
-    /// The argument lacks a name or colon.
+    /// The function name is invalid.
+    #[error("Invalid function name")]
+    InvalidFunctionName,
+    /// A colon starts an argument without a name.
+    #[error("Expected argument name before ':'")]
+    MissingArgumentName,
+    /// The argument lacks a valid name or colon.
     #[error("Expected ':' after argument name")]
     ArgumentName,
     /// The call has no closing parenthesis or comma.
@@ -174,7 +180,7 @@ impl<'a> Parser<'a> {
         self.whitespace();
         if self.consume("(") {
             if !is_identifier(token) {
-                return Err(ParseError::UnexpectedCharacters);
+                return Err(ParseError::InvalidFunctionName);
             }
             let name = if system {
                 format!("@{token}")
@@ -224,6 +230,9 @@ impl<'a> Parser<'a> {
             }
             let argument = self.take(|ch| ch == '_' || unicode_ident::is_xid_continue(ch));
             self.whitespace();
+            if argument.is_empty() && self.rest.starts_with(':') {
+                return Err(ParseError::MissingArgumentName);
+            }
             if !is_identifier(argument) || !self.consume(":") {
                 return Err(ParseError::ArgumentName);
             }
