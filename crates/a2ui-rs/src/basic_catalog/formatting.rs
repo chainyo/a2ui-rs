@@ -14,7 +14,7 @@ use icu_plurals::{PluralCategory, PluralRules};
 use jiff::civil::Time as CivilTime;
 use jiff::fmt::temporal::DateTimeParser;
 use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Timestamp, Zoned};
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use serde_json::Value;
 use thiserror::Error;
 use writeable::TryWriteable;
@@ -239,14 +239,14 @@ fn format_date(options: &FormattingOptions, args: &JsonObject) -> Result<String,
     Ok(output)
 }
 
-fn parse_date(value: &Value, time_zone: &TimeZone) -> Option<Zoned> {
+fn parse_date(value: &Value, time_zone: &TimeZone) -> Option<ZonedDateTime> {
     if let Some(text) = value.as_str() {
         let pieces = DateTimeParser::new().parse_pieces(text).ok()?;
         let zone = pieces
             .to_numeric_offset()
             .map_or_else(|| time_zone.clone(), TimeZone::fixed);
         let time = pieces.time().unwrap_or_else(CivilTime::midnight);
-        return pieces.date().to_datetime(time).to_zoned(zone).ok();
+        return pieces.date().to_datetime(time).to_zoned_datetime(zone).ok();
     }
     let epoch = value.as_f64()?;
     let seconds = if epoch.abs() > 10_000_000_000.0 {
@@ -256,5 +256,5 @@ fn parse_date(value: &Value, time_zone: &TimeZone) -> Option<Zoned> {
     };
     let duration = SignedDuration::try_from_secs_f64(seconds).ok()?;
     let timestamp = Timestamp::UNIX_EPOCH.checked_add(duration).ok()?;
-    Some(timestamp.to_zoned(time_zone.clone()))
+    Some(timestamp.to_zoned_datetime(time_zone.clone()))
 }
