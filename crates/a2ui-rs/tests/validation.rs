@@ -10,7 +10,7 @@ use a2ui_rs::protocol::AgentToRendererMessage;
 use a2ui_rs::resolution::LocalFunctions;
 use a2ui_rs::routing::{NodeTree, RoutingSession};
 use a2ui_rs::rpc::{ReceiveError, RpcHandler};
-use a2ui_rs::validation::{MessageProcessor, ValidationError};
+use a2ui_rs::validation::{MessageProcessor, ValidationConfig, ValidationError};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -42,7 +42,7 @@ fn rejects_invalid_candidates_without_changing_surface_state() -> Result<(), Box
     } = serde_json::from_str(include_str!(
         "../../../fixtures/local/catalog-topology.json"
     ))?;
-    let mut processor = MessageProcessor::default();
+    let mut processor = MessageProcessor::new(ValidationConfig::default());
     processor.add_catalog(Catalog::from_json(catalog, &common_types)?)?;
     processor.add_catalog(Catalog::from_json(partner_catalog, &common_types)?)?;
 
@@ -167,7 +167,8 @@ fn rejected_self_reference_reports_the_surface_and_keeps_the_mounted_tree()
     let fixture: Fixture = serde_json::from_str(include_str!(
         "../../../fixtures/local/catalog-topology.json"
     ))?;
-    let mut session = RoutingSession::new(RpcHandler::default(), LocalFunctions::default());
+    let processor = MessageProcessor::new(ValidationConfig::default());
+    let mut session = RoutingSession::new(RpcHandler::new(processor), LocalFunctions::default());
     session.add_catalog(Catalog::from_json(fixture.catalog, &common_types)?)?;
     let now = Instant::now();
     let surface = "checkout";

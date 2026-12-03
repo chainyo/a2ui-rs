@@ -56,12 +56,15 @@ impl ValidationConfig {
 }
 
 /// Validates incoming messages and stores the resulting surfaces.
+///
+/// The default processor accepts incomplete graphs and unknown element types.
+/// Supply a configuration to check graph topology.
 #[derive(Default)]
 pub struct MessageProcessor {
     store: SurfaceStore,
     catalogs: CatalogRegistry,
     topologies: BTreeMap<String, Topology>,
-    config: ValidationConfig,
+    config: Option<ValidationConfig>,
 }
 
 impl MessageProcessor {
@@ -69,7 +72,7 @@ impl MessageProcessor {
     #[must_use]
     pub fn new(config: ValidationConfig) -> Self {
         Self {
-            config,
+            config: Some(config),
             ..Self::default()
         }
     }
@@ -233,7 +236,7 @@ impl MessageProcessor {
     /// Returns an error if the message violates a surface, catalog, or topology rule.
     /// An error leaves surface state unchanged.
     pub fn apply(&mut self, message: AgentToRendererMessage) -> Result<(), ValidationError> {
-        self.apply_with_config(message, self.config)
+        self.apply_message(message, self.config)
     }
 
     /// Validates and applies one protocol message with rules for this call.
@@ -243,8 +246,16 @@ impl MessageProcessor {
     /// An error leaves surface state unchanged.
     pub fn apply_with_config(
         &mut self,
-        mut message: AgentToRendererMessage,
+        message: AgentToRendererMessage,
         config: ValidationConfig,
+    ) -> Result<(), ValidationError> {
+        self.apply_message(message, Some(config))
+    }
+
+    fn apply_message(
+        &mut self,
+        mut message: AgentToRendererMessage,
+        config: Option<ValidationConfig>,
     ) -> Result<(), ValidationError> {
         let AgentToRendererMessage::V1(operation) = &mut message;
         let mut topology = None;
@@ -395,7 +406,7 @@ impl CatalogView<'_> {
         default_catalog: Option<&str>,
         current: Option<(&Surface, Option<&Topology>)>,
         batch: &Components,
-        config: ValidationConfig,
+        config: Option<ValidationConfig>,
     ) -> Result<Option<Topology>, ValidationError> {
         let mut ids = BTreeSet::new();
         for component in batch.as_slice() {
@@ -404,7 +415,11 @@ impl CatalogView<'_> {
             }
         }
 
-        self.validate_payloads(default_catalog, batch, config)?;
+        self.validate_payloads(
+            default_catalog,
+            batch,
+            config.unwrap_or(ValidationConfig::RELAXED),
+        )?;
         let mut graph = BTreeMap::new();
         for (index, component) in batch.as_slice().iter().enumerate() {
             graph.insert(
@@ -715,14 +730,14 @@ fn check_entry(
 struct Topology {
     parents: BTreeMap<String, Vec<String>>,
     containers: BTreeSet<String>,
-    config: ValidationConfig,
+    config: Option<ValidationConfig>,
     can_attach_leaf: bool,
 }
 
 impl Topology {
     fn new(
         graph: &BTreeMap<&str, Node<'_>>,
-        config: ValidationConfig,
+        config: Option<ValidationConfig>,
         can_attach_leaf: bool,
     ) -> Self {
         let mut parents = BTreeMap::<String, Vec<String>>::new();
@@ -751,12 +766,13 @@ impl Topology {
         catalogs: &CatalogView<'_>,
         surface: &Surface,
         batch: &BTreeMap<&str, Node<'_>>,
-        config: ValidationConfig,
+        config: Option<ValidationConfig>,
     ) -> bool {
         if config != self.config {
             return false;
         }
-        let require_parent = !config.allow_orphan_components && surface.component("root").is_some();
+        let require_parent = config.is_some_and(|rules| !rules.allow_orphan_components)
+            && surface.component("root").is_some();
         // A leaf cannot make a cycle or change an existing path.
         // A new leaf can extend a path by one edge.
         // Later leaf updates cannot extend the same path again.
@@ -808,17 +824,17 @@ impl Node<'_> {
 
 fn validate_graph(
     graph: &BTreeMap<&str, Node<'_>>,
-    config: ValidationConfig,
+    config: Option<ValidationConfig>,
 ) -> Result<bool, ValidationError> {
     if let Some(root) = graph.get("root") {
         validate_parent("root", root, "Surface", "Surface", || root.path(""))?;
-    } else if !config.allow_missing_root {
+    } else if config.is_some_and(|rules| !rules.allow_missing_root) {
         return Err(ValidationError::MissingRoot);
     }
 
     for (&id, node) in graph {
         for (child, (field, pointer)) in &node.children {
-            if id == child {
+            if config.is_some() && id == child {
                 return Err(ValidationError::SelfReference(id.to_owned()));
             }
             if let Some(child_node) = graph.get(child.as_str()) {
@@ -840,7 +856,7 @@ fn validate_graph(
                         ),
                     });
                 }
-            } else if !config.allow_dangling_references {
+            } else if config.is_some_and(|rules| !rules.allow_dangling_references) {
                 return Err(ValidationError::DanglingReference {
                     parent: id.to_owned(),
                     child: child.clone(),
@@ -850,6 +866,9 @@ fn validate_graph(
         }
     }
 
+    let Some(config) = config else {
+        return Ok(true);
+    };
     let mut heights = BTreeMap::new();
     let mut active = BTreeSet::new();
     let mut orphan = None;

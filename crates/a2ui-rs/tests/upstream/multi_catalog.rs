@@ -4,7 +4,7 @@ use std::path::Path;
 use a2ui_rs::basic_catalog::{FormattingOptions, register_formatting_functions};
 use a2ui_rs::catalog::{Catalog, CatalogError};
 use a2ui_rs::resolution::{DataScope, LocalFunctions};
-use a2ui_rs::validation::{MessageProcessor, ValidationError};
+use a2ui_rs::validation::{MessageProcessor, ValidationConfig, ValidationError};
 use serde_json::{Value, json};
 
 use super::{Case, TestError, assert_components, assert_error, read_json};
@@ -229,7 +229,7 @@ fn processor(
     surface_id: &str,
     default: &str,
 ) -> Result<MessageProcessor, TestError> {
-    let mut processor = MessageProcessor::default();
+    let mut processor = MessageProcessor::new(ValidationConfig::default());
     for document in documents.into_values() {
         processor.add_catalog(Catalog::from_json(document, common)?)?;
     }

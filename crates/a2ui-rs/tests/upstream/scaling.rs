@@ -39,19 +39,6 @@ enum TimingConfig {
     Relaxed,
 }
 
-impl TimingConfig {
-    fn rules(&self) -> ValidationConfig {
-        match self {
-            Self::Relaxed => ValidationConfig::RELAXED,
-            // The upstream no-config case permits streaming unresolved children.
-            Self::None => ValidationConfig {
-                allow_dangling_references: true,
-                ..ValidationConfig::default()
-            },
-        }
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Segment {
@@ -126,7 +113,7 @@ fn measure(
             case.sizes[index],
             &documents,
             common,
-            case.args.validation_config.rules(),
+            &case.args.validation_config,
         )
     };
     sample(0)?;
@@ -153,9 +140,12 @@ fn run_once(
     size: usize,
     documents: &[Value],
     common: &Value,
-    config: ValidationConfig,
+    config: &TimingConfig,
 ) -> Result<Duration, TestError> {
-    let mut processor = MessageProcessor::new(config);
+    let mut processor = match config {
+        TimingConfig::None => MessageProcessor::default(),
+        TimingConfig::Relaxed => MessageProcessor::new(ValidationConfig::RELAXED),
+    };
     for document in documents {
         processor.add_catalog(Catalog::from_json(document.clone(), common)?)?;
     }

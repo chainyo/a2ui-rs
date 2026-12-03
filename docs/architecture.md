@@ -75,11 +75,15 @@ The processor uses the component schema to distinguish a catalog property from a
 The processor stores envelope fields with their v1.0 `@` names.
 
 The processor checks component relationships on the graph that would result from the message.
-The checks include parent and child rules, missing references, cycles, depth, and reachability from `root`.
+The default processor checks duplicate IDs, catalog references, known schemas, and parent and child rules.
+It accepts unknown component and function types.
+Components can arrive in any order across messages.
 An error leaves the surface unchanged.
-Use `ValidationConfig` to permit incomplete graphs during streaming.
+
+Supply a `ValidationConfig` to check missing references, cycles, depth, and reachability from `root`.
+Omitted flags in this configuration default to `false`.
 Use `apply_with_config` to set the rules for one message.
-Omitted rules use strict validation. The next call to `apply` uses the processor's rules.
+The next call to `apply` uses the processor's rules.
 
 Use `ValidationError::renderer_error` to build an error envelope for a rejected surface message.
 Supply the surface ID from the rejected message.

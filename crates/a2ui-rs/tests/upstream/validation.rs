@@ -108,14 +108,19 @@ pub(super) fn execute(upstream: &Path, suite: &str, case: &Case) -> Result<(), T
         return execute_reserved_keys(upstream, case, &common);
     }
 
-    let config = case
-        .validation_config
-        .unwrap_or(if case.strict_mode == Some(false) {
-            ValidationConfig::RELAXED
-        } else {
-            ValidationConfig::default()
-        });
-    let mut processor = MessageProcessor::new(config);
+    let mut processor = match (
+        case.validation_config,
+        case.action.as_str(),
+        case.strict_mode,
+    ) {
+        (Some(config), _, _) => MessageProcessor::new(config),
+        (None, "process_messages", None | Some(false)) => MessageProcessor::default(),
+        (None, "validate", Some(false)) => MessageProcessor::new(ValidationConfig {
+            allow_unknown_elements: false,
+            ..ValidationConfig::RELAXED
+        }),
+        _ => MessageProcessor::new(ValidationConfig::default()),
+    };
     let transaction = supports_transaction(suite, case);
     let checks = if suite == VALIDATOR_SUITE {
         MessageChecks::Validator
