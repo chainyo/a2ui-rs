@@ -47,7 +47,8 @@ Mise also provides pinned Kingfisher for the required pre-commit scan:
 mise exec -- kingfisher scan . --staged --quiet --redact --no-validate --no-update-check
 ```
 
-PR and main-branch CI run the quality task on Linux without executing tests or initializing the submodule.
+Pull requests and pushes to `main` run the quality task on Linux.
+For Dependabot pull requests that change `fixtures/upstream`, [upstream conformance](.github/workflows/upstream-conformance.yml) also runs `mise run test-release` against the proposed pin.
 [Package validation](.github/workflows/package-validation.yml) runs integration and documentation tests on Linux, macOS, and Windows when a `v*` tag is pushed.
 [The release workflow](.github/workflows/release.yml) also runs package validation before it publishes the crate.
 Use Hawk only for an internal product with a suitable analysis target.
