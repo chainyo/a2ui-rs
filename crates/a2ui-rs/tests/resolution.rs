@@ -142,3 +142,44 @@ fn order(
         .and_then(|group| group.children.get(item))
         .ok_or("missing order")?)
 }
+
+#[test]
+fn text_bindings_and_templates_use_ecmascript_number_formatting() -> Result<(), Box<dyn Error>> {
+    let upstream = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/upstream");
+    let common = serde_json::from_slice(&fs::read(
+        upstream.join("specification/v1_0/json/common_types.json"),
+    )?)?;
+    let catalog = Catalog::from_json(
+        serde_json::from_slice(&fs::read(upstream.join("catalogs/basic/v1/catalog.json"))?)?,
+        &common,
+    )?;
+    let mut processor = MessageProcessor::default();
+    let id = catalog.id().to_owned();
+    processor.add_catalog(catalog)?;
+    processor.apply_json(&json!({"version":"1.0", "createSurface":{
+        "surfaceId":"scale", "catalogId":id, "components":[{"id":"root", "component":"Text", "text":{"@path":"/value"}}]
+    }}))?;
+    let scope = DataScope::default();
+    let functions = LocalFunctions::default();
+    let template = json!({"@call":"formatString", "args":{"value":"${/value}"}});
+    for (value, expected) in [
+        (json!(1e-7), "1e-7"),
+        (json!(1e-6), "0.000001"),
+        (json!(1e20), "100000000000000000000"),
+        (json!(1e21), "1e+21"),
+        (json!(-0.0), "0"),
+        (json!(3.0), "3"),
+        (json!(9_223_372_036_854_775_808_u64), "9223372036854776000"),
+    ] {
+        processor.write_binding("scale", &scope, "/value", value)?;
+        assert_eq!(
+            processor.resolve_value("scale", &scope, &template, &functions)?,
+            expected
+        );
+        let root = processor
+            .resolve_components("scale", &functions)?
+            .ok_or("missing scale")?;
+        assert_eq!(root.properties["text"], expected);
+    }
+    Ok(())
+}

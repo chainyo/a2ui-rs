@@ -18,6 +18,9 @@ use writeable::{Part, PartsWrite, Writeable};
 use super::{JsonObject, decimals, number, use_grouping};
 
 pub(super) fn format(locale: &Locale, args: &JsonObject) -> Result<String, String> {
+    if args["value"].is_null() {
+        return Ok(String::new());
+    }
     let value = number(&args["value"])?;
     let currency = args["currency"]
         .as_str()

@@ -47,6 +47,10 @@ pub(super) fn supports(suite: &str, case: &Case) -> bool {
     if suite == "core/functions.yaml" && case.action == "evaluate_function" {
         if case.protocol_version.as_deref() == Some("1.0")
             && (case.name.starts_with("test_evaluate_function_regex_v10_")
+                || matches!(
+                    case.function.as_deref(),
+                    Some("numeric" | "formatNumber" | "formatCurrency" | "pluralize")
+                )
                 || is_formatting_case(&case.name)
                 || is_resolved_boolean_case(&case.name)
                 || matches!(
@@ -253,13 +257,11 @@ fn execute_function(upstream: &Path, case: &Case, common: &Value) -> Result<(), 
     let mut functions = LocalFunctions::default();
     let basic = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
     register_validation_functions(&mut functions, basic);
-    if is_formatting_case(&case.name) {
-        register_formatting_functions(
-            &mut functions,
-            basic,
-            FormattingOptions::new("en-US", "UTC")?,
-        );
-    }
+    register_formatting_functions(
+        &mut functions,
+        basic,
+        FormattingOptions::new("en-US", "UTC")?,
+    );
     if case.name == "test_evaluate_function_v10_agent_only_function_errors" {
         let id = create["catalogId"].as_str().ok_or("missing catalog ID")?;
         let name = call["@call"].as_str().ok_or("missing function name")?;
@@ -277,7 +279,9 @@ fn execute_function(upstream: &Path, case: &Case, common: &Value) -> Result<(), 
         (Err(error), None, Some(expected)) => {
             let category = match error {
                 ResolveError::UnknownCatalog(_) | ResolveError::MissingCatalog => "CatalogError",
-                ResolveError::Catalog(CatalogError::UnknownEntry(_))
+                ResolveError::Catalog(
+                    CatalogError::UnknownEntry(_) | CatalogError::InvalidPayload { .. },
+                )
                 | ResolveError::AgentOnly(_)
                 | ResolveError::IndexScope
                 | ResolveError::LocalFunction(_) => "ExpressionError",

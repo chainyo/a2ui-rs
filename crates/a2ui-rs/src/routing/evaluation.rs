@@ -466,14 +466,16 @@ impl Tick<'_, '_, '_> {
             Arguments::Waiting => return Ok(Progress::Waiting),
             Arguments::Cancelled => return Ok(Progress::Cancelled),
         };
-        self.set_resolved_arguments(
-            context.surface,
-            &mut call,
-            args,
-            &catalog_id,
-            declared,
-            local,
-        )?;
+        let catalog = declared
+            .then(|| self.lookup_catalog(context.surface, &catalog_id))
+            .transpose()?;
+        let numeric_input = raw.pointer("/args/value").filter(|value| {
+            matches!(
+                kinds.get(&std::ptr::from_ref(*value)),
+                Some(PropertyKind::NumericInput)
+            )
+        });
+        Self::set_resolved_arguments(&mut call, args, catalog, local, numeric_input)?;
 
         let empty = JsonObject::new();
         let key = serde_json::to_string(&(
@@ -523,17 +525,12 @@ impl Tick<'_, '_, '_> {
     }
 
     fn set_resolved_arguments(
-        &self,
-        surface: &str,
         call: &mut FunctionCall,
         mut args: JsonObject,
-        catalog_id: &str,
-        declared: bool,
+        catalog: Option<&Catalog>,
         local: bool,
+        numeric_input: Option<&Value>,
     ) -> Result<(), RoutingError> {
-        let catalog = declared
-            .then(|| self.lookup_catalog(surface, catalog_id))
-            .transpose()?;
         if let Some(catalog) = catalog.filter(|_| local) {
             catalog.preserve_required_local_arguments(call, &mut args);
         }
@@ -541,8 +538,16 @@ impl Tick<'_, '_, '_> {
             call.args = Some(args);
         }
         if let Some(catalog) = catalog {
+            let mut checked = std::borrow::Cow::Borrowed(&*call);
+            // The handler accepts an empty numeric input. Check the other resolved arguments.
+            if let Some(binding) = numeric_input
+                && call.args.as_ref().and_then(|args| args.get("value")) == Some(&Value::Null)
+                && let Some(args) = &mut checked.to_mut().args
+            {
+                args.insert("value".into(), binding.clone());
+            }
             catalog
-                .validate_function(call)
+                .validate_function(&checked)
                 .map_err(|error| validation_error(&call.name, error))?;
         }
         Ok(())
@@ -654,8 +659,10 @@ impl Tick<'_, '_, '_> {
         }
         let local = declared
             && (call.name == "formatString" || self.functions.contains(catalog_id, &call.name));
-        let raw = serde_json::to_value(call).map_err(RoutingError::expression)?;
-        let kinds = catalog.inspect_payload(schema, &raw).properties;
+        let raw = serde_json::to_value(&*call).map_err(RoutingError::expression)?;
+        let kinds = self
+            .functions
+            .argument_kinds(catalog, &call.name, &raw, local);
         Ok((declared, local, raw, kinds))
     }
 

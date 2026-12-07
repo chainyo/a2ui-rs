@@ -100,10 +100,13 @@ Other data model write errors give `DATA_ERROR`.
 ## JSON message batches and renderer metadata
 
 Use `MessageProcessor::apply_json` for one message, an array, or a `messages` wrapper.
+Use `apply_json_with_config` to set the validation rules for each message in one batch.
+The next call to `apply_json` uses the processor's rules.
 The processor decodes the full input before it applies any message.
 It applies decoded messages in order and stops at the first validation error.
 Earlier successful messages stay applied.
 
+Use `MessageProcessor::catalogs` to read the catalogs in registration order.
 Use `MessageProcessor::renderer_capabilities` to get registered catalog IDs.
 Include inline catalogs when the agent accepts them.
 Use `MessageProcessor::renderer_data_model` to get data from active surfaces with `sendDataModel` enabled.

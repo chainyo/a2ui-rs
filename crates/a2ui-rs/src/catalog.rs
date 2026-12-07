@@ -30,6 +30,7 @@ pub(crate) enum PropertyKind {
     Action,
     String,
     Number,
+    NumericInput,
     Boolean,
 }
 
@@ -808,12 +809,16 @@ fn validate_entries(entries: &Map<String, Value>, kind: &str) -> Result<(), Cata
         }
         for part in schema_nodes(schema) {
             if let Some(properties) = part["properties"].as_object() {
-                for name in properties.keys().filter(|name| {
-                    !matches!(
-                        name.as_str(),
-                        "@call" | "@catalogId" | "@metadata" | "@accessibility"
-                    )
-                }) {
+                for name in properties.keys() {
+                    let envelope_key = match name.as_str() {
+                        "@checks" => kind == "component",
+                        "@call" => kind == "function" || !std::ptr::eq(part, schema),
+                        "@catalogId" | "@metadata" | "@accessibility" => true,
+                        _ => false,
+                    };
+                    if envelope_key {
+                        continue;
+                    }
                     identifier(
                         name,
                         if kind == "function" {

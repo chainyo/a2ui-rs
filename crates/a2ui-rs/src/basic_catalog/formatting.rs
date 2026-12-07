@@ -69,15 +69,15 @@ pub fn register_formatting_functions(
     options: FormattingOptions,
 ) {
     let locale = options.locale.clone();
-    functions.insert(catalog_id, "formatNumber", move |args| {
+    functions.insert_numeric(catalog_id, "formatNumber", move |args| {
         format_number(&locale, args).map(Value::String)
     });
     let locale = options.locale.clone();
-    functions.insert(catalog_id, "formatCurrency", move |args| {
+    functions.insert_numeric(catalog_id, "formatCurrency", move |args| {
         currency::format(&locale, args).map(Value::String)
     });
     let locale = options.locale.clone();
-    functions.insert(catalog_id, "pluralize", move |args| {
+    functions.insert_numeric(catalog_id, "pluralize", move |args| {
         pluralize(&locale, args).map(Value::String)
     });
     functions.insert(catalog_id, "formatDate", move |args| {
@@ -129,6 +129,9 @@ fn decimal_formatter(locale: &Locale, grouping: bool) -> Result<DecimalFormatter
 }
 
 fn format_number(locale: &Locale, args: &JsonObject) -> Result<String, String> {
+    if args["value"].is_null() {
+        return Ok(String::new());
+    }
     let value = number(&args["value"])?;
     let places = decimals(args)?;
     let mut value = value.rounded_with_mode(
@@ -146,6 +149,13 @@ fn format_number(locale: &Locale, args: &JsonObject) -> Result<String, String> {
 }
 
 fn pluralize(locale: &Locale, args: &JsonObject) -> Result<String, String> {
+    if args["value"].is_null() {
+        return args
+            .get("other")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| "Expected a plural form".into());
+    }
     let value = number(&args["value"])?;
     let rules = PluralRules::try_new_cardinal(locale.into()).map_err(|error| error.to_string())?;
     let exact = match args["value"].as_f64() {

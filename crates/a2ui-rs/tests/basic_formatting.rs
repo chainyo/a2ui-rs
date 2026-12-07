@@ -96,6 +96,19 @@ fn mounted_formatters_use_the_renderer_locale_and_time_zone() -> Result<(), Box<
     assert_text(&session, sent, "2025-12-31T23:00:00.000Z")?;
     assert_text(&session, sent_local, "Donnerstag, 1. Januar 2026 (Do.)")?;
     assert_text(&session, count, "Mehrere Positionen")?;
+
+    session.receive(
+        serde_json::from_value(json!({
+            "version": "1.0",
+            "updateDataModel": {"surfaceId": surface, "value": {"total": "invalid", "count": "", "sentAt": "2026-01-01"}}
+        }))?,
+        now,
+    )?;
+    let update = session.advance(now, None);
+    assert!(update.errors.is_empty(), "{:?}", update.errors);
+    assert_text(&session, total, "")?;
+    assert_text(&session, currency, "")?;
+    assert_text(&session, count, "Mehrere Positionen")?;
     Ok(())
 }
 
