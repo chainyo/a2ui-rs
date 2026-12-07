@@ -61,9 +61,11 @@ pub fn register_validation_functions(functions: &mut LocalFunctions<'_>, catalog
             })
         })
     });
-    functions.insert(catalog_id, "numeric", |args| {
-        let value = args["value"].as_f64().ok_or("Expected a number")?;
-        Ok(json!({"valid": within_bounds(value, args)}))
+    functions.insert_numeric(catalog_id, "numeric", |args| {
+        let valid = args["value"]
+            .as_f64()
+            .is_some_and(|value| within_bounds(value, args));
+        Ok(json!({"valid": valid}))
     });
     functions.insert(catalog_id, "length", |args| {
         let value = args["value"].as_str().ok_or("Expected a string")?;

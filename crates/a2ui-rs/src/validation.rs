@@ -96,12 +96,19 @@ impl MessageProcessor {
         self.catalogs.view(surface.catalog_count())
     }
 
+    /// Returns the catalogs in registration order.
+    /// Changes to the returned list do not change the processor.
+    #[must_use]
+    pub fn catalogs(&self) -> Vec<&Catalog> {
+        self.catalogs.in_registration_order()
+    }
+
     /// Returns the catalogs registered for v1.0.
     ///
     /// Set `include_inline_catalogs` when the agent accepts inline definitions.
     #[must_use]
     pub fn renderer_capabilities(&self, include_inline_catalogs: bool) -> RendererCapabilities {
-        let catalogs = self.catalogs.in_registration_order();
+        let catalogs = self.catalogs();
         RendererCapabilities {
             v1_0: RendererCapabilitiesV1 {
                 supported_catalog_ids: catalogs
@@ -202,6 +209,28 @@ impl MessageProcessor {
     /// Returns an error if the input fails to decode or a message fails validation.
     /// A decode error leaves the entire batch unapplied.
     pub fn apply_json(&mut self, input: &Value) -> Result<(), ProcessError> {
+        self.apply_json_batch(input, self.config)
+    }
+
+    /// Applies one JSON message, a message list, or a `messages` wrapper with the supplied rules.
+    /// Each message in this call uses the same rules.
+    ///
+    /// # Errors
+    /// A decode error leaves the batch unapplied.
+    /// A validation error stops the batch. Earlier messages stay applied.
+    pub fn apply_json_with_config(
+        &mut self,
+        input: &Value,
+        config: ValidationConfig,
+    ) -> Result<(), ProcessError> {
+        self.apply_json_batch(input, Some(config))
+    }
+
+    fn apply_json_batch(
+        &mut self,
+        input: &Value,
+        config: Option<ValidationConfig>,
+    ) -> Result<(), ProcessError> {
         let messages = if let Some(messages) = input.as_array() {
             messages.as_slice()
         } else if let Some(object) = input.as_object()
@@ -224,7 +253,7 @@ impl MessageProcessor {
             })
             .collect::<Result<_, _>>()?;
         for (index, message) in decoded.into_iter().enumerate() {
-            self.apply(message)
+            self.apply_message(message, config)
                 .map_err(|source| ProcessError::Validation { index, source })?;
         }
         Ok(())

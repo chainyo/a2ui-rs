@@ -150,7 +150,10 @@ pub(crate) type ActionHandler<'a> =
     dyn Fn(&JsonObject, &mut ActionContext<'_>) -> Result<Value, String> + 'a;
 
 enum Handler<'a> {
-    Pure(Box<PureHandler<'a>>),
+    Pure {
+        handler: Box<PureHandler<'a>>,
+        numeric_input: bool,
+    },
     Action(Box<ActionHandler<'a>>),
 }
 
@@ -171,10 +174,63 @@ impl<'a> LocalFunctions<'a> {
         name: impl Into<String>,
         handler: impl Fn(&JsonObject) -> Result<Value, String> + 'a,
     ) {
-        self.handlers
-            .entry(catalog_id.into())
-            .or_default()
-            .insert(name.into(), Handler::Pure(Box::new(handler)));
+        self.insert_pure(catalog_id.into(), name.into(), handler, false);
+    }
+
+    #[cfg(feature = "basic-catalog")]
+    pub(crate) fn insert_numeric(
+        &mut self,
+        catalog_id: &str,
+        name: &str,
+        handler: impl Fn(&JsonObject) -> Result<Value, String> + 'a,
+    ) {
+        self.insert_pure(catalog_id.to_owned(), name.to_owned(), handler, true);
+    }
+
+    fn insert_pure(
+        &mut self,
+        catalog_id: String,
+        name: String,
+        handler: impl Fn(&JsonObject) -> Result<Value, String> + 'a,
+        numeric_input: bool,
+    ) {
+        self.handlers.entry(catalog_id).or_default().insert(
+            name,
+            Handler::Pure {
+                handler: Box::new(handler),
+                numeric_input,
+            },
+        );
+    }
+
+    fn accepts_numeric_input(&self, catalog: &str, name: &str) -> bool {
+        matches!(
+            self.handler(catalog, name),
+            Some(Handler::Pure {
+                numeric_input: true,
+                ..
+            })
+        )
+    }
+
+    pub(crate) fn argument_kinds(
+        &self,
+        catalog: &Catalog,
+        name: &str,
+        payload: &Value,
+        local: bool,
+    ) -> BTreeMap<*const Value, PropertyKind> {
+        let mut kinds = catalog
+            .inspect_payload(catalog.function_schema(name), payload)
+            .properties;
+        if local
+            && self.accepts_numeric_input(catalog.id(), name)
+            && let Some(kind @ PropertyKind::Number) =
+                kinds.get_mut(&std::ptr::from_ref(&payload["args"]["value"]))
+        {
+            *kind = PropertyKind::NumericInput;
+        }
+        kinds
     }
 
     /// Registers a local function with access to the action's surface data.
@@ -216,7 +272,7 @@ impl<'a> LocalFunctions<'a> {
                     name: name.to_owned(),
                 })?;
         match handler {
-            Handler::Pure(handler) => handler(args).map_err(ResolveError::LocalFunction),
+            Handler::Pure { handler, .. } => handler(args).map_err(ResolveError::LocalFunction),
             Handler::Action(_) => Err(ResolveError::ActionContextRequired(name.to_owned())),
         }
     }
@@ -452,7 +508,7 @@ impl<'a, 'f> Resolver<'a, 'f> {
             return Err(ResolveError::ActionContextRequired(call.name));
         }
         catalog.validate_function(&call)?;
-        let args = self.catalog_arguments(scope, &call, catalog, template_catalog, nested)?;
+        let args = self.catalog_arguments(scope, &call, catalog, template_catalog, nested, true)?;
         self.invoke_local(scope, catalog.id(), &call.name, &args, nested)
     }
 
@@ -542,6 +598,7 @@ impl<'a, 'f> Resolver<'a, 'f> {
             catalog,
             None,
             Nesting::default(),
+            self.agent_rpc,
         )
     }
 
@@ -602,11 +659,14 @@ impl<'a, 'f> Resolver<'a, 'f> {
         catalog: &Catalog,
         template_catalog: Option<&str>,
         depth: Nesting,
+        local: bool,
     ) -> Result<JsonObject, ResolveError> {
         let payload = serde_json::to_value(call)?;
-        let shape = catalog.inspect_payload(catalog.function_schema(&call.name), &payload);
+        let kinds = self
+            .functions
+            .argument_kinds(catalog, &call.name, &payload, local);
         let resolver = Resolver {
-            properties: Some(&shape.properties),
+            properties: Some(&kinds),
             ..*self
         };
         payload.get("args").and_then(Value::as_object).map_or_else(
@@ -685,15 +745,9 @@ fn to_text(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
         Value::String(value) => value.clone(),
-        Value::Number(value) if value.is_f64() => value.as_f64().map_or_else(
-            || value.to_string(),
-            |value| {
-                if value == 0.0 {
-                    "0".to_owned()
-                } else {
-                    value.to_string()
-                }
-            },
+        Value::Number(number) => number.as_f64().map_or_else(
+            || number.to_string(),
+            |value| ryu_js::Buffer::new().format_finite(value).to_owned(),
         ),
         value => value.to_string(),
     }
@@ -717,20 +771,21 @@ pub(crate) fn coerce(value: Value, kind: Option<PropertyKind>) -> Value {
     match kind {
         Some(PropertyKind::String) => Value::String(to_text(&value)),
         Some(PropertyKind::Boolean) => Value::Bool(to_boolean(&value)),
-        Some(PropertyKind::Number) => to_number(value),
+        Some(PropertyKind::Number) => to_number(value).unwrap_or_else(|| Value::from(0)),
+        Some(PropertyKind::NumericInput) => to_number(value).unwrap_or(Value::Null),
         _ => value,
     }
 }
 
-fn to_number(value: Value) -> Value {
+fn to_number(value: Value) -> Option<Value> {
     if value.is_number() {
-        return value;
+        return Some(value);
     }
     value
         .as_str()
         .and_then(|value| value.trim().parse::<f64>().ok())
         .and_then(Number::from_f64)
-        .map_or_else(|| Value::from(0), Value::Number)
+        .map(Value::Number)
 }
 
 #[derive(Clone, Copy, Default)]
