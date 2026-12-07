@@ -70,11 +70,11 @@ pub fn register_formatting_functions(
 ) {
     let locale = options.locale.clone();
     functions.insert_numeric(catalog_id, "formatNumber", move |args| {
-        format_number(&locale, args).map(Value::String)
+        format_amount(args, |value| format_number(&locale, args, value))
     });
     let locale = options.locale.clone();
     functions.insert_numeric(catalog_id, "formatCurrency", move |args| {
-        currency::format(&locale, args).map(Value::String)
+        format_amount(args, |value| currency::format(&locale, args, &value))
     });
     let locale = options.locale.clone();
     functions.insert_numeric(catalog_id, "pluralize", move |args| {
@@ -83,6 +83,24 @@ pub fn register_formatting_functions(
     functions.insert(catalog_id, "formatDate", move |args| {
         format_date(&options, args).map(Value::String)
     });
+}
+
+fn format_amount(
+    args: &JsonObject,
+    format: impl FnOnce(Decimal) -> Result<String, String>,
+) -> Result<Value, String> {
+    let text = match decimal_input(args)? {
+        Some(value) => format(value)?,
+        None => String::new(),
+    };
+    Ok(Value::String(text))
+}
+
+fn decimal_input(args: &JsonObject) -> Result<Option<Decimal>, String> {
+    args.get("value")
+        .filter(|value| !value.is_null())
+        .map(number)
+        .transpose()
 }
 
 fn number(value: &Value) -> Result<Decimal, String> {
@@ -128,11 +146,7 @@ fn decimal_formatter(locale: &Locale, grouping: bool) -> Result<DecimalFormatter
     DecimalFormatter::try_new(locale.into(), options.into()).map_err(|error| error.to_string())
 }
 
-fn format_number(locale: &Locale, args: &JsonObject) -> Result<String, String> {
-    if args["value"].is_null() {
-        return Ok(String::new());
-    }
-    let value = number(&args["value"])?;
+fn format_number(locale: &Locale, args: &JsonObject, value: Decimal) -> Result<String, String> {
     let places = decimals(args)?;
     let mut value = value.rounded_with_mode(
         -places.unwrap_or(3),
@@ -149,22 +163,19 @@ fn format_number(locale: &Locale, args: &JsonObject) -> Result<String, String> {
 }
 
 fn pluralize(locale: &Locale, args: &JsonObject) -> Result<String, String> {
-    if args["value"].is_null() {
-        return args
-            .get("other")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .ok_or_else(|| "Expected a plural form".into());
-    }
-    let value = number(&args["value"])?;
-    let rules = PluralRules::try_new_cardinal(locale.into()).map_err(|error| error.to_string())?;
-    let exact = match args["value"].as_f64() {
+    let category = match decimal_input(args)? {
+        Some(value) => PluralRules::try_new_cardinal(locale.into())
+            .map_err(|error| error.to_string())?
+            .category_for(&value),
+        None => PluralCategory::Other,
+    };
+    let exact = match args.get("value").and_then(Value::as_f64) {
         Some(0.0) => args.get("zero"),
         Some(1.0) => args.get("one"),
         Some(2.0) => args.get("two"),
         _ => None,
     };
-    let category = match rules.category_for(&value) {
+    let category = match category {
         PluralCategory::Zero => "zero",
         PluralCategory::One => "one",
         PluralCategory::Two => "two",

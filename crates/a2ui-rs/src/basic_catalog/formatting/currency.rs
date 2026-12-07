@@ -1,5 +1,6 @@
 use std::fmt;
 
+use fixed_decimal::Decimal;
 use icu_decimal::parts;
 use icu_decimal::provider::{DecimalDigitsV1, DecimalSymbolsV1};
 use icu_experimental::dimension::currency::CurrencyType;
@@ -15,13 +16,13 @@ use icu_locale_core::Locale;
 use icu_provider::prelude::*;
 use writeable::{Part, PartsWrite, Writeable};
 
-use super::{JsonObject, decimals, number, use_grouping};
+use super::{JsonObject, decimals, use_grouping};
 
-pub(super) fn format(locale: &Locale, args: &JsonObject) -> Result<String, String> {
-    if args["value"].is_null() {
-        return Ok(String::new());
-    }
-    let value = number(&args["value"])?;
+pub(super) fn format(
+    locale: &Locale,
+    args: &JsonObject,
+    value: &Decimal,
+) -> Result<String, String> {
     let currency = args["currency"]
         .as_str()
         .ok_or("Expected a currency code")?;
@@ -35,7 +36,7 @@ pub(super) fn format(locale: &Locale, args: &JsonObject) -> Result<String, Strin
         CurrencyFormatterOptions::default(),
     )
     .map_err(|error| error.to_string())?;
-    let amount = formatter.format_fixed_decimal(&value);
+    let amount = formatter.format_fixed_decimal(value);
     if use_grouping(args) {
         return Ok(amount.write_to_string().into_owned());
     }
