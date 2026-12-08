@@ -10,7 +10,7 @@ license = "Apache-2.0"
 repository = "https://github.com/chainyo/a2ui-rs"
 
 [workspace.dependencies]
-fancy-regex = { version = "0.20.2", default-features = false, features = ["std"] }
+fancy-regex = { version = "0.21.0", default-features = false, features = ["std"] }
 fixed_decimal = { version = "0.7", features = ["ryu"] }
 icu_calendar = { version = "2.4", default-features = false }
 icu_datetime = { version = "2.4", default-features = false, features = ["compiled_data"] }
