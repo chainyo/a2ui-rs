@@ -297,6 +297,9 @@ fn is_resolved_boolean_case(name: &str) -> bool {
     matches!(
         name,
         "test_evaluate_function_and_validation_result_operands"
+            | "test_evaluate_function_and_non_boolean_valid_operand"
+            | "test_evaluate_function_or_non_boolean_valid_operand"
+            | "test_evaluate_function_not_non_boolean_valid_operand"
             | "test_evaluate_function_or_validation_result_operands"
             | "test_evaluate_function_not_validation_result_operand"
     )

@@ -272,6 +272,7 @@ pub(super) fn supports_check_metadata(suite: &str, case: &Case) -> bool {
         && matches!(
             case.name.as_str(),
             "test_validation_result_warning_and_info_non_blocking"
+                | "test_validation_result_non_boolean_valid_fails"
                 | "test_validation_result_dynamic_object_return"
                 | "test_validation_result_reactive_recovery_on_data_update"
                 | "test_validation_result_coercion_in_logical_and_or_not"
