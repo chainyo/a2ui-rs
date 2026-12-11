@@ -78,6 +78,31 @@ fn writable_binding_clears_the_check_for_its_item() -> Result<(), Box<dyn Error>
 }
 
 #[test]
+fn non_boolean_valid_keeps_a_failed_warning_non_blocking() -> Result<(), Box<dyn Error>> {
+    let (mut session, now) = session()?;
+    let update = json!({"version": "1.0", "updateDataModel": {
+        "surfaceId": SURFACE,
+        "path": "/shipments/0",
+        "value": {
+            "name": "London", "confirmed": true,
+            "advisory": {"valid": "true", "severity": "warning", "message": "Use standard delivery"}
+        }
+    }});
+    session.receive(serde_json::from_value(update)?, now)?;
+    assert!(session.advance(now, None).errors.is_empty());
+
+    let [london, _] = rows(&session)?;
+    let properties = &node(&session, london)?.properties;
+    assert_eq!(properties["isValid"].value, json!(true));
+    assert_eq!(properties["validationErrors"].value, json!([]));
+    assert_eq!(
+        properties["validationResults"].value,
+        json!([{"valid": false, "severity": "warning", "message": "Use standard delivery"}])
+    );
+    Ok(())
+}
+
+#[test]
 fn removing_checks_clears_their_derived_properties() -> Result<(), Box<dyn Error>> {
     let (mut session, now) = session()?;
     let original = rows(&session)?;
