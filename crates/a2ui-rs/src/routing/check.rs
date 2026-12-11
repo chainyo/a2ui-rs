@@ -78,8 +78,8 @@ impl ValidationResult {
     }
 
     fn from_value(value: &Value) -> Self {
-        if let Some(valid) = value.get("valid").and_then(Value::as_bool) {
-            let mut result = Self::new(valid);
+        if let Some(valid) = value.get("valid") {
+            let mut result = Self::new(valid.as_bool().unwrap_or(false));
             result.code = value["code"].as_str().map(str::to_owned);
             result.message = value["message"].as_str().map(str::to_owned);
             result.severity = match value["severity"].as_str() {
