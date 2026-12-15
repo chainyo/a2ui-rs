@@ -153,7 +153,7 @@ Use `basic_catalog::register_validation_functions` to register validators and bo
 It registers `required`, `email`, `numeric`, `length`, `regex`, `and`, `or`, and `not`.
 `numeric` compares the resolved `DynamicNumber` with inclusive bounds.
 The protocol converts an invalid numeric binding to zero.
-`length` counts Unicode code points in the resolved string.
+`length` counts Unicode code points in a string or items in an array.
 `regex` checks the A2UI dialect and safety rules before it matches a value.
 
 Use `basic_catalog::register_formatting_functions` for `formatNumber`, `formatCurrency`, `formatDate`, and `pluralize`.

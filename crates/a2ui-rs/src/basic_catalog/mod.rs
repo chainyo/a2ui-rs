@@ -68,11 +68,14 @@ pub fn register_validation_functions(functions: &mut LocalFunctions<'_>, catalog
         Ok(json!({"valid": valid}))
     });
     functions.insert(catalog_id, "length", |args| {
-        let value = args["value"].as_str().ok_or("Expected a string")?;
-        let count = value.chars().count();
+        let count = match args.get("value") {
+            Some(Value::String(value)) => value.chars().count(),
+            Some(Value::Array(items)) => items.len(),
+            _ => return Err("Expected a string or array".to_owned()),
+        };
         #[expect(
             clippy::cast_precision_loss,
-            reason = "A string cannot occupy enough memory to exceed the exact integer range"
+            reason = "The item count for an array or string fits in the exact integer range on supported systems"
         )]
         let length = count as f64;
         Ok(json!({"valid": within_bounds(length, args)}))

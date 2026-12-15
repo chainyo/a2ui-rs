@@ -49,7 +49,7 @@ pub(super) fn supports(suite: &str, case: &Case) -> bool {
             && (case.name.starts_with("test_evaluate_function_regex_v10_")
                 || matches!(
                     case.function.as_deref(),
-                    Some("numeric" | "formatNumber" | "formatCurrency" | "pluralize")
+                    Some("length" | "numeric" | "formatNumber" | "formatCurrency" | "pluralize")
                 )
                 || is_formatting_case(&case.name)
                 || is_resolved_boolean_case(&case.name)
