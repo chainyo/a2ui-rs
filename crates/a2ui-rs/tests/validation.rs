@@ -81,6 +81,29 @@ fn rejects_invalid_candidates_without_changing_surface_state() -> Result<(), Box
 }
 
 #[test]
+fn catalog_preserves_extension_values_and_rejects_invalid_metadata() -> Result<(), Box<dyn Error>> {
+    let common = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/upstream/specification/v1_0/json/common_types.json");
+    let common = serde_json::from_slice(&fs::read(common)?)?;
+    let Fixture { mut catalog, .. } = serde_json::from_str(include_str!(
+        "../../../fixtures/local/catalog-topology.json"
+    ))?;
+    let metadata = json!({"extensions": {"配送": {"priority": 2}}});
+    catalog["metadata"] = metadata.clone();
+    let loaded = Catalog::from_json(catalog.clone(), &common)?;
+    assert_eq!(loaded.as_json()["metadata"], metadata);
+
+    for invalid in [Value::Null, json!([]), json!({"extensions": null})] {
+        catalog["metadata"] = invalid;
+        assert!(matches!(
+            Catalog::from_json(catalog.clone(), &common),
+            Err(CatalogError::InvalidCatalog(_))
+        ));
+    }
+    Ok(())
+}
+
+#[test]
 fn catalog_rejects_an_unavailable_resource_in_common_types() -> Result<(), Box<dyn Error>> {
     let common_types = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/upstream/specification/v1_0/json/common_types.json");

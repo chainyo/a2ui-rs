@@ -110,7 +110,7 @@ impl Catalog {
     /// Schema resolution uses only the supplied documents and built-in JSON Schema resources.
     ///
     /// # Errors
-    /// Returns an error if the document has an invalid ID, version, name, or schema.
+    /// Returns an error if the document has an invalid ID, version, name, schema, or metadata.
     pub fn from_json(mut document: Value, common_types: &Value) -> Result<Self, CatalogError> {
         let id = document["catalogId"]
             .as_str()
@@ -124,6 +124,13 @@ impl Catalog {
             return Err(invalid("Common types must contain a $defs object"));
         }
 
+        if let Some(metadata) = document.get("metadata") {
+            if !metadata.is_object() {
+                return Err(invalid("Catalog metadata must be an object"));
+            }
+            serde_json::from_value::<Metadata>(metadata.clone())
+                .map_err(|error| invalid(format!("Invalid catalog metadata: {error}")))?;
+        }
         validate_entries(entries(&document, "components")?, "component")?;
         validate_entries(entries(&document, "functions")?, "function")?;
         for kind in ["$defs", "components", "functions"] {

@@ -33,7 +33,7 @@ pub struct CatalogDerivation {
 impl Catalog {
     /// Builds a catalog with a new ID and the selected entries.
     ///
-    /// The new catalog keeps the source protocol version and theme.
+    /// The new catalog keeps the source protocol version and removes the legacy `theme` field.
     ///
     /// # Errors
     /// Returns an error if a selected name is absent or a new entry is invalid.
@@ -47,7 +47,7 @@ impl Catalog {
         let fields = document
             .as_object_mut()
             .ok_or_else(|| invalid("Expected a catalog object"))?;
-        for key in ["$id", "title", "description", "instructions"] {
+        for key in ["$id", "title", "description", "instructions", "theme"] {
             fields.remove(key);
         }
         if let Some(instructions) = options.instructions {
