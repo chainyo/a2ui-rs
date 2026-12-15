@@ -59,12 +59,7 @@ fn assert_loaded(result: Result<Catalog, CatalogError>, case: &Case) -> Result<(
     let catalog = match (result, &case.expect_error) {
         (Ok(catalog), None) => catalog,
         (Err(error), Some(expected)) => {
-            let category = if matches!(error, CatalogError::InvalidComponentMetadata { .. }) {
-                "ValidationError"
-            } else {
-                "CatalogError"
-            };
-            return assert_rejection(expected, category, None, &error.to_string());
+            return assert_rejection(expected, "CatalogError", None, &error.to_string());
         }
         (Ok(_), Some(_)) => return Err("expected catalog error".into()),
         (Err(error), None) => return Err(error.into()),

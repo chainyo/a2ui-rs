@@ -185,11 +185,7 @@ pub(super) fn execute(upstream: &Path, suite: &str, case: &Case) -> Result<(), T
         }
     }
     if let Some(expected) = &case.expect {
-        if case.name == "test_function_logical_and_or_not" {
-            assert_logical_text(&processor, &functions, expected)?;
-        } else {
-            assert_components(&processor, &functions, expected)?;
-        }
+        assert_components(&processor, &functions, expected)?;
         if suite == "core/index_function.yaml" {
             super::nodes::assert_mounted_indices(processor, expected)?;
         }
@@ -303,37 +299,6 @@ fn is_resolved_boolean_case(name: &str) -> bool {
             | "test_evaluate_function_or_validation_result_operands"
             | "test_evaluate_function_not_validation_result_operand"
     )
-}
-
-fn assert_logical_text(
-    processor: &MessageProcessor,
-    functions: &LocalFunctions<'_>,
-    expected: &Value,
-) -> Result<(), TestError> {
-    let mut rendered = expected.clone();
-    let fields = rendered["surfaces"]["main"]["components"]
-        .as_object_mut()
-        .ok_or("missing logical component expectations")?;
-    let surface = processor.get("main").ok_or("missing logical surface")?;
-    for (id, expected) in fields {
-        let component = surface
-            .components()
-            .iter()
-            .find(|component| component.id == *id)
-            .ok_or("missing logical component")?;
-        let call = component
-            .properties
-            .get("text")
-            .ok_or("missing logical expression")?;
-        let boolean = &expected["text"];
-        let actual = processor.resolve_value("main", &DataScope::default(), call, functions)?;
-        if &actual != boolean || !boolean.is_boolean() {
-            return Err(format!("expected {id} to return {boolean}, got {actual}").into());
-        }
-        // A Text property converts the evaluated boolean to its string form.
-        expected["text"] = Value::String(boolean.to_string());
-    }
-    assert_components(processor, functions, &rendered)
 }
 
 fn execute_parser(case: &Case) -> Result<(), TestError> {
