@@ -231,10 +231,32 @@ fn outgoing_renderer_properties_cannot_change_the_error_or_action_shape() -> Tes
         .insert("functionCallId".to_owned(), json!("call"));
     assert!(serde_json::to_value(&error).is_err());
 
-    let mut action: Action = serde_json::from_value(
-        json!({"name":"save","surfaceId":"s","sourceComponentId":"save","timestamp":"2026-11-23T12:00:00Z","context":{}}),
-    )?;
-    action.extra.insert("name".to_owned(), json!("override"));
-    assert!(serde_json::to_value(&action).is_err());
+    let mut action = json!({"name":"save","surfaceId":"s","sourceComponentId":"save","timestamp":"2026-11-23T12:00:00Z","context":{}});
+    for key in ["extra", "catalogId"] {
+        action[key] = json!(1);
+        assert!(serde_json::from_value::<Action>(action.clone()).is_err());
+        action.as_object_mut().ok_or("missing object")?.remove(key);
+    }
+    assert!(
+        serde_json::from_value::<a2ui_rs::protocol::RendererCapabilities>(
+            json!({"1.0":{"supportedCatalogIds":[], "extra":true}})
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn agent_calls_reject_empty_and_system_names() -> TestResult {
+    for name in ["", "@index", "@custom"] {
+        let mut call = json!({"surfaceId":"s","functionCallId":"c","callFunction":{"@call":name}});
+        assert!(
+            serde_json::from_value::<a2ui_rs::protocol::CallAgentFunction>(call.clone()).is_err()
+        );
+        call["callFunction"]["@call"] = json!("save");
+        let mut request: a2ui_rs::protocol::CallAgentFunction = serde_json::from_value(call)?;
+        request.call_function.name = name.to_owned();
+        assert!(serde_json::to_value(request).is_err());
+    }
     Ok(())
 }

@@ -62,6 +62,29 @@ fn mounted_event_reads_current_item_data_and_sends_metadata() -> Result<(), Box<
 }
 
 #[test]
+fn event_identifies_the_catalog_of_the_source_component() -> Result<(), Box<dyn Error>> {
+    let (mut session, now, _) = session()?;
+    session.receive(
+        serde_json::from_value(json!({"version":"1.0","updateComponents":{
+            "surfaceId":SURFACE,"components":[{"id":"request","component":"Button","child":"label",
+            "@catalogId":"partner","action":{"event":{"name":"book"}}}]
+        }}))?,
+        now,
+    )?;
+    assert!(session.advance(now, None).errors.is_empty());
+    let tree = session.node_tree(SURFACE).ok_or("missing tree")?;
+    let root = tree
+        .root()
+        .and_then(|id| tree.node(id))
+        .ok_or("missing root")?;
+    session.dispatch_node_action(SURFACE, root.children[0].id, "action", options(true, None))?;
+    let (messages, errors) = advance(&mut session, now)?;
+    assert!(errors.is_empty());
+    assert_eq!(messages[0]["action"]["catalogId"], "partner");
+    Ok(())
+}
+
+#[test]
 fn mounted_function_uses_latest_definition_scope_and_activation() -> Result<(), Box<dyn Error>> {
     let (mut session, now, rows) = session()?;
     let update = json!({"version": "1.0", "updateComponents": {
@@ -144,6 +167,8 @@ fn session() -> Result<(RoutingSession<'static>, Instant, Vec<NodeId>), Box<dyn 
         .as_array_mut()
         .ok_or("missing Basic Catalog function union")?
         .push(json!({"$ref": "#/functions/saveShipment"}));
+    let mut partner = catalog.clone();
+    partner["catalogId"] = json!("partner");
     let catalog = Catalog::from_json(catalog, &common)?;
     let mut functions = LocalFunctions::default();
     functions.insert_action(catalog.id(), "saveShipment", |args, context| {
@@ -155,6 +180,7 @@ fn session() -> Result<(RoutingSession<'static>, Instant, Vec<NodeId>), Box<dyn 
     });
     let mut session = RoutingSession::new(RpcHandler::default(), functions);
     session.add_catalog(catalog)?;
+    session.add_catalog(Catalog::from_json(partner, &common)?)?;
     session.mount_tree(SURFACE);
     let now = Instant::now();
     session.receive(

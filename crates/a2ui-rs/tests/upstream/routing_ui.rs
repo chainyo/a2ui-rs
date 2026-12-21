@@ -303,16 +303,11 @@ pub(super) fn execute_check_metadata(upstream: &Path, case: &Case) -> Result<(),
             }
         }
         if let Some(expected) = step.get("expect") {
-            assert_check_properties(&session, surface, expected, false)?;
+            assert_check_properties(&session, surface, expected)?;
         }
     }
     if let Some(expected) = &case.expect {
-        assert_check_properties(
-            &session,
-            surface,
-            expected,
-            case.name == "test_validation_result_multiple_rules_preserve_order",
-        )?;
+        assert_check_properties(&session, surface, expected)?;
     }
     Ok(())
 }
@@ -321,7 +316,6 @@ fn assert_check_properties(
     session: &RoutingSession<'_>,
     surface: &str,
     expected: &Value,
-    fallback_discrepancy: bool,
 ) -> Result<(), TestError> {
     let expected = &expected["surfaces"][surface];
     let tree = session.node_tree(surface).ok_or("missing mounted tree")?;
@@ -353,10 +347,6 @@ fn assert_check_properties(
                     .ok_or("missing validation property")?
                     .value
             };
-            let mut expected = expected.clone();
-            if fallback_discrepancy && id == "root" {
-                check_protocol_message(name, &mut expected)?;
-            }
             // The singular fixture field is a projection of the first result.
             let mut value = value.clone();
             if name == "validationResult"
@@ -365,25 +355,11 @@ fn assert_check_properties(
             {
                 object.remove("severity");
             }
-            if value != expected {
+            if &value != expected {
                 return Err(format!("unexpected {name} on {id}: {value}").into());
             }
         }
     }
-    Ok(())
-}
-
-fn check_protocol_message(name: &str, expected: &mut Value) -> Result<(), TestError> {
-    let message = match name {
-        "validationErrors" => &mut expected[0],
-        "validationResults" => &mut expected[0]["message"],
-        _ => return Ok(()),
-    };
-    if *message != "Must be a valid email address." {
-        return Err("the pinned fallback discrepancy changed".into());
-    }
-    // The protocol uses the rule message only when the function omits its message.
-    *message = json!("Please enter a valid email address (e.g. user@example.com).");
     Ok(())
 }
 

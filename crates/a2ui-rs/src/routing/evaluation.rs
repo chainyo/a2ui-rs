@@ -154,7 +154,7 @@ impl Tick<'_, '_, '_> {
             Err(error) => EvaluationState::Failed(error),
         };
         evaluation.validation_result =
-            mounted_rule.map(|rule| ValidationResult::from_check(&outcome, rule.message));
+            mounted_rule.map(|rule| ValidationResult::from_check(&outcome, rule));
         let retry = context.saw_suppressed && outcome == EvaluationState::Pending;
         context.slots.retain(|path, slot| {
             if context.visited.contains(path) {
@@ -291,7 +291,17 @@ impl Tick<'_, '_, '_> {
             context: std::mem::take(&mut progress.context),
             user_message,
             metadata: metadata.cloned(),
-            extra: BTreeMap::new(),
+            catalog_id: self
+                .rpc
+                .processor()
+                .get(context.surface)
+                .and_then(|surface| {
+                    let id = surface
+                        .component(&event.source_component_id)?
+                        .catalog_id
+                        .as_deref()?;
+                    (Some(id) != surface.catalog_id()).then(|| id.to_owned())
+                }),
         };
         self.outbound
             .as_deref_mut()

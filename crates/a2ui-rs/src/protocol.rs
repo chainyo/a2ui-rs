@@ -392,7 +392,34 @@ pub struct CallAgentFunction {
     /// The invocation correlation identifier.
     pub function_call_id: String,
     /// The function expression.
+    #[serde(
+        serialize_with = "serialize_agent_call",
+        deserialize_with = "deserialize_agent_call"
+    )]
     pub call_function: FunctionCall,
+}
+
+fn check_agent_call(call: &FunctionCall) -> Result<(), &'static str> {
+    if call.name.is_empty() || call.name.starts_with('@') {
+        return Err("agent calls require a nonempty, non-system function name");
+    }
+    Ok(())
+}
+
+fn serialize_agent_call<S: Serializer>(
+    call: &FunctionCall,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    check_agent_call(call).map_err(S::Error::custom)?;
+    call.serialize(serializer)
+}
+
+fn deserialize_agent_call<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<FunctionCall, D::Error> {
+    let call = FunctionCall::deserialize(deserializer)?;
+    check_agent_call(&call).map_err(D::Error::custom)?;
+    Ok(call)
 }
 
 /// Exactly one function outcome. Explicit null is a successful value.
@@ -427,7 +454,7 @@ pub struct FunctionError {
 
 /// A user action after bindings have been resolved.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Action {
     /// The action name.
     pub name: String,
@@ -453,9 +480,13 @@ pub struct Action {
         deserialize_with = "optional"
     )]
     pub metadata: Option<Metadata>,
-    /// Additional action properties permitted by the schema.
-    #[serde(flatten, serialize_with = "serialize_action_properties")]
-    pub extra: BTreeMap<String, Value>,
+    /// The catalog of the source component if it differs from the surface default.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "optional"
+    )]
+    pub catalog_id: Option<String>,
 }
 
 /// A validation error code with required surface and field location.
@@ -615,25 +646,6 @@ fn serialize_component_properties<S: Serializer>(
     )
 }
 
-fn serialize_action_properties<S: Serializer>(
-    properties: &BTreeMap<String, Value>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serialize_properties(
-        properties,
-        serializer,
-        &[
-            "name",
-            "surfaceId",
-            "sourceComponentId",
-            "timestamp",
-            "context",
-            "userMessage",
-            "metadata",
-        ],
-    )
-}
-
 fn serialize_properties<S: Serializer>(
     properties: &BTreeMap<String, Value>,
     serializer: S,
@@ -686,7 +698,7 @@ pub struct RendererCapabilities {
 
 /// Catalogs that a renderer can use on a v1.0 surface.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RendererCapabilitiesV1 {
     /// Catalog IDs in registration order.
     pub supported_catalog_ids: Vec<String>,

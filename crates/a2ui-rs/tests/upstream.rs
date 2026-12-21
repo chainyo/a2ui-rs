@@ -296,8 +296,6 @@ fn verifies_fixture_discrepancy(suite: &str, case: &Case) -> bool {
     rpc::activation_fixture(suite, case)
         || rpc::nested_activation_fixture(suite, case)
         || routing::non_json_argument_fixture(suite, case)
-        || (suite == "core/validation_result.yaml"
-            && case.name == "test_validation_result_multiple_rules_preserve_order")
 }
 
 fn pending_after_execution(suite: &str, case: &Case) -> Option<&'static str> {

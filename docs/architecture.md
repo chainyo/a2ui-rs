@@ -200,6 +200,8 @@ Mount a component property with `mount_property`.
 Use `mount_binding` for a standalone expression. Use `mount_check` for a standalone check condition.
 Use `mount_check_rule` for a component's `@checks` entry. Supply its zero-based index.
 Use `validation_result` to read the rule result, including its message, severity, and additional fields.
+For a function condition, the rule message overrides the function message.
+For a path condition, the rule supplies a message only if the result has none.
 Use `ValidationResult::is_blocking` to find failures that prevent submission.
 Use `run_action` for a function action. Use `dispatch_event` for an event with ordered context entries.
 Use `unmount` when the renderer discards a binding, check, or completed action.
