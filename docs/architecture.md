@@ -53,7 +53,9 @@ After a delete, a create message can use the same surface ID.
 
 ## Catalog and topology validation
 
-Load each v1.0 catalog with `Catalog::from_json`. Supply the v1.0 common types schema.
+Use `Catalog::from_document` to load a v1.0 catalog with the common types schema from the SDK.
+Use `Catalog::from_json` if you supply the common types schema.
+Both methods use the URL annotations in the catalog document.
 Register each catalog with `MessageProcessor::add_catalog`.
 
 Use `Catalog::as_json` to export the catalog with its original references.
@@ -235,6 +237,9 @@ The loader rejects invalid contexts and unsupported locations.
 The resolver checks the final value after it evaluates bindings and calls.
 It sets a blocked property to null and removes blocked strings from arrays.
 Use `UrlPolicy::on_warning` to receive local warnings with a redacted URL.
+A mounted property gives one warning for each blocked URL at each location.
+It gives a new warning if the URL changes or the block ends and starts again.
+Each snapshot reports its own warnings.
 Use `UrlPolicy::set_rewrite` to change a permitted URL. The baseline checks the replacement before use.
 
 Use `basic_catalog::register_open_url` to give the Basic Catalog a host callback.

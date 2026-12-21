@@ -410,6 +410,7 @@ impl<'a, 'f> Resolver<'a, 'f> {
                 &component.component,
                 name,
                 &mut output,
+                &mut |_| true,
             );
             properties.insert(name.clone(), output);
         }
@@ -852,6 +853,7 @@ impl Nesting {
 
 /// The reason a binding or expression could not be resolved.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum ResolveError {
     /// The data model rejected a path.
     #[error(transparent)]

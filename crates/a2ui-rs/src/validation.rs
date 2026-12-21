@@ -1047,6 +1047,7 @@ pub enum ProcessError {
 
 /// The reason a message failed validation.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum ValidationError {
     /// A surface state operation failed.
     #[error(transparent)]
