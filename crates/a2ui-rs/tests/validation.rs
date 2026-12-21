@@ -82,9 +82,9 @@ fn rejects_invalid_candidates_without_changing_surface_state() -> Result<(), Box
 
 #[test]
 fn catalog_from_document_uses_the_sdk_schema() -> Result<(), Box<dyn Error>> {
-    let mut document: Value = serde_json::from_str(include_str!(
-        "../../../fixtures/upstream/catalogs/basic/v1/catalog.json"
-    ))?;
+    let basic = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/upstream/catalogs/basic/v1/catalog.json");
+    let mut document: Value = serde_json::from_slice(&fs::read(basic)?)?;
     let catalog = Catalog::from_document(document.clone())?;
     let id = catalog.id().to_owned();
     let mut processor = MessageProcessor::default();
