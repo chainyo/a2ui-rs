@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use jsonschema::paths::Location;
 use percent_encoding::percent_decode_str;
 use serde_json::Value;
 
@@ -171,6 +172,7 @@ impl Catalog {
         component: &str,
         name: &str,
         value: &mut Value,
+        report: &mut dyn FnMut(u64) -> bool,
     ) {
         if !self.has_urls {
             return;
@@ -181,8 +183,14 @@ impl Catalog {
             doc: &self.document,
             policy,
             surface,
+            report,
         }
-        .apply(schemas, value, None);
+        .apply(
+            schemas,
+            value,
+            None,
+            policy.has_warning_handler().then(Location::new).as_ref(),
+        );
     }
 }
 
@@ -190,10 +198,17 @@ struct Filter<'a> {
     doc: &'a Value,
     policy: &'a UrlPolicy,
     surface: &'a str,
+    report: &'a mut dyn FnMut(u64) -> bool,
 }
 
 impl Filter<'_> {
-    fn apply(&self, schemas: Schemas<'_>, value: &mut Value, parent: Option<UrlContext>) -> bool {
+    fn apply(
+        &mut self,
+        schemas: Schemas<'_>,
+        value: &mut Value,
+        parent: Option<UrlContext>,
+        path: Option<&Location>,
+    ) -> bool {
         if schemas.is_empty() && parent.is_none() {
             return true;
         }
@@ -205,7 +220,13 @@ impl Filter<'_> {
         match value {
             Value::String(input) => {
                 if let Some(mode) = mark.max(parent) {
-                    if let Some(output) = self.policy.property(self.surface, mode, input) {
+                    if let Some(output) = self.policy.property(
+                        self.surface,
+                        mode,
+                        input,
+                        path.map_or("", Location::as_str),
+                        self.report,
+                    ) {
                         *input = output;
                     } else {
                         *value = Value::Null;
@@ -218,11 +239,26 @@ impl Filter<'_> {
                     .iter()
                     .filter_map(|schema| schema.get("items"))
                     .collect();
-                values.retain_mut(|item| self.apply(items.clone(), item, mark));
+                let mut index = 0;
+                values.retain_mut(|item| {
+                    let keep = self.apply(
+                        items.clone(),
+                        item,
+                        mark,
+                        path.map(|p| p.join(index)).as_ref(),
+                    );
+                    index += 1;
+                    keep
+                });
             }
             Value::Object(object) => {
                 for (name, item) in object {
-                    self.apply(fields(&nodes, name), item, None);
+                    self.apply(
+                        fields(&nodes, name),
+                        item,
+                        None,
+                        path.map(|p| p.join(name.as_str())).as_ref(),
+                    );
                 }
             }
             _ => {}

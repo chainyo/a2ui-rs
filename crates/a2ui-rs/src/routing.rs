@@ -532,6 +532,7 @@ struct Evaluation {
     reported: bool,
     slots: BTreeMap<Path, Slot>,
     diagnostics: BTreeMap<Path, RoutingError>,
+    url_warnings: BTreeSet<u64>,
     event: EventProgress,
 }
 
@@ -556,6 +557,7 @@ impl Evaluation {
                 reported: false,
                 slots: BTreeMap::new(),
                 diagnostics: BTreeMap::new(),
+                url_warnings: BTreeSet::new(),
                 event: EventProgress::default(),
             },
         );

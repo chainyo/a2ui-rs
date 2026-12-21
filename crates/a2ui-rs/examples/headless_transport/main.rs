@@ -12,7 +12,6 @@ use a2ui_rs::protocol::{
 use a2ui_rs::resolution::LocalFunctions;
 use a2ui_rs::routing::{ActionDispatchOptions, RoutingSession};
 use a2ui_rs::rpc::RpcHandler;
-use a2ui_rs::schema::common_types_schema;
 use serde_json::Value;
 
 type DemoError = Box<dyn Error>;
@@ -91,7 +90,7 @@ fn main() -> Result<(), DemoError> {
     let mut transport = Transport::default();
     let mut session = RoutingSession::new(RpcHandler::default(), LocalFunctions::default());
     let catalog = serde_json::from_str(include_str!("catalog.json"))?;
-    session.add_catalog(Catalog::from_json(catalog, &common_types_schema())?)?;
+    session.add_catalog(Catalog::from_document(catalog)?)?;
     session.set_timeout(Some(RPC_TIMEOUT));
     session.mount_tree(SURFACE);
 

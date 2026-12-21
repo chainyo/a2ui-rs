@@ -145,7 +145,13 @@ impl Tick<'_, '_, '_> {
                 component,
                 property,
                 ..
-            } => self.property(&mut context, component, property),
+            } => {
+                let previous = std::mem::take(&mut evaluation.url_warnings);
+                self.property(&mut context, component, property, &mut |key| {
+                    evaluation.url_warnings.insert(key);
+                    !previous.contains(&key)
+                })
+            }
         };
         let outcome = match result {
             Ok(Progress::Waiting) => EvaluationState::Pending,
@@ -196,7 +202,13 @@ impl Tick<'_, '_, '_> {
             .transpose()
     }
 
-    fn property(&mut self, context: &mut Context<'_>, id: &str, name: &str) -> EvalResult {
+    fn property(
+        &mut self,
+        context: &mut Context<'_>,
+        id: &str,
+        name: &str,
+        report: &mut dyn FnMut(u64) -> bool,
+    ) -> EvalResult {
         let Some(component) = self.component(context.surface, id) else {
             return Ok(Progress::Ready(None));
         };
@@ -240,6 +252,7 @@ impl Tick<'_, '_, '_> {
                     &kind,
                     name,
                     resolved,
+                    report,
                 );
         }
         Ok(result)

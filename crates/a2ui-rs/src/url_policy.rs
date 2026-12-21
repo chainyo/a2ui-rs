@@ -1,6 +1,7 @@
 //! URL checks for component properties and actions.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{BuildHasher, RandomState};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use icu_properties::{CodePointMapData, props::GeneralCategory};
@@ -9,7 +10,7 @@ use thiserror::Error;
 
 /// How a renderer uses a URL. The highest context takes precedence.
 #[derive(
-    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, serde::Deserialize, serde::Serialize,
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash, serde::Deserialize, serde::Serialize,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum UrlContext {
@@ -69,6 +70,7 @@ pub struct UrlPolicy {
     types: BTreeSet<String>,
     rewrite: Option<Box<Rewrite>>,
     warning: Option<Box<Warning>>,
+    warning_keys: RandomState,
 }
 
 impl UrlPolicy {
@@ -147,6 +149,8 @@ impl UrlPolicy {
     }
 
     /// Receives local `URL_BLOCKED` warnings with the surface ID and redacted URL.
+    /// A mounted property reports a blocked URL once until the input changes or the block ends.
+    /// Each snapshot reports its own warnings.
     /// Treat the host and media type as untrusted text.
     pub fn on_warning(&mut self, handler: impl Fn(UrlWarning<'_>) + Send + Sync + 'static) {
         self.warning = Some(Box::new(handler));
@@ -167,15 +171,23 @@ impl UrlPolicy {
         (result == input || self.permits(context, &result, false)).then_some(result)
     }
 
+    pub(crate) fn has_warning_handler(&self) -> bool {
+        self.warning.is_some()
+    }
+
     pub(crate) fn property(
         &self,
         surface: &str,
         context: UrlContext,
         input: &str,
+        path: &str,
+        report: &mut dyn FnMut(u64) -> bool,
     ) -> Option<String> {
         let output = self.check(context, input);
         if output.is_none()
             && let Some(warn) = &self.warning
+            // Keep only a key for each blocked input. The URL can contain private data.
+            && report(self.warning_keys.hash_one((path, context, input)))
         {
             warn(UrlWarning {
                 surface_id: surface,

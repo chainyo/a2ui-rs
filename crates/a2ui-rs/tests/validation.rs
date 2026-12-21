@@ -81,6 +81,29 @@ fn rejects_invalid_candidates_without_changing_surface_state() -> Result<(), Box
 }
 
 #[test]
+fn catalog_from_document_uses_the_sdk_schema() -> Result<(), Box<dyn Error>> {
+    let mut document: Value = serde_json::from_str(include_str!(
+        "../../../fixtures/upstream/catalogs/basic/v1/catalog.json"
+    ))?;
+    let catalog = Catalog::from_document(document.clone())?;
+    let id = catalog.id().to_owned();
+    let mut processor = MessageProcessor::default();
+    processor.add_catalog(catalog)?;
+    processor.apply_json(&json!({"version":"1.0","createSurface":{
+        "surfaceId":"main", "catalogId":id, "components":[
+            {"id":"root","component":"Text","text":{"@call":"fetchTitle","args":{"id":12}}}
+        ]
+    }}))?;
+
+    document["protocolVersion"] = json!("0.9");
+    assert!(matches!(
+        Catalog::from_document(document),
+        Err(CatalogError::InvalidCatalog(_))
+    ));
+    Ok(())
+}
+
+#[test]
 fn catalog_preserves_extension_values_and_rejects_invalid_metadata() -> Result<(), Box<dyn Error>> {
     let common = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/upstream/specification/v1_0/json/common_types.json");

@@ -83,6 +83,17 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    /// Loads a v1.0 catalog with the common types schema from this SDK.
+    ///
+    /// The caller supplies the catalog document, including its URL annotations.
+    /// Use [`Self::from_json`] to supply a different common types schema.
+    ///
+    /// # Errors
+    /// Returns an error if the catalog is invalid.
+    pub fn from_document(document: Value) -> Result<Self, CatalogError> {
+        Self::from_json(document, &crate::schema::common_types_schema())
+    }
+
     /// Loads a v1.0 catalog and the v1.0 common types schema supplied by the caller.
     ///
     /// Schema resolution uses only the supplied documents and built-in JSON Schema resources.

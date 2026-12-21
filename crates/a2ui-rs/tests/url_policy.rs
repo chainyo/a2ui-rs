@@ -5,10 +5,15 @@ use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
+use std::time::Instant;
 
 use a2ui_rs::catalog::Catalog;
+use a2ui_rs::resolution::{DataScope, LocalFunctions};
+use a2ui_rs::routing::RoutingSession;
+use a2ui_rs::rpc::RpcHandler;
 use a2ui_rs::schema::common_types_schema;
 use a2ui_rs::url_policy::{UrlContext, UrlPolicy};
+use a2ui_rs::validation::MessageProcessor;
 use serde_json::json;
 
 #[test]
@@ -56,6 +61,71 @@ fn checks_annotation_targets_and_rejects_unsupported_references() -> Result<(), 
     for reference in ["#/$defs/Link", "#/components/Card/properties/link"] {
         catalog["components"]["Card"]["not"] = json!({"$ref":reference});
         assert!(Catalog::from_json(catalog.clone(), &common).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn mounted_warnings_follow_each_blocked_url_until_recovery() -> Result<(), Box<dyn Error>> {
+    let count = Arc::new(AtomicUsize::new(0));
+    let warnings = Arc::clone(&count);
+    let mut policy = UrlPolicy::allowlist();
+    policy.allow_host(UrlContext::Media, "cdn.example.com")?;
+    policy.on_warning(move |warning| {
+        assert_eq!(warning.surface_id, "main");
+        assert_eq!(warning.code, "URL_BLOCKED");
+        assert_eq!(warning.message, "https://other.example.com");
+        warnings.fetch_add(1, Ordering::Relaxed);
+    });
+    let processor = MessageProcessor::default().with_url_policy(policy);
+    let mut session = RoutingSession::new(RpcHandler::new(processor), LocalFunctions::default());
+    session.add_catalog(Catalog::from_document(json!({
+        "protocolVersion":"1.0", "catalogId":"example",
+        "components":{"Gallery":{"properties":{
+            "component":{"const":"Gallery"},
+            "images":{"$ref":"common_types.json#/$defs/DynamicStringList","x-a2ui-url-context":"media"}
+        },"required":["component", "images"]}}
+    }))?)?;
+    let now = Instant::now();
+    let blocked = "https://other.example.com/image?size=small";
+    let changed = "https://other.example.com/image?size=large";
+    let allowed = "https://cdn.example.com/image";
+    session.mount_tree("main");
+    session.receive(
+        serde_json::from_value(json!({"version":"1.0","createSurface":{
+            "surfaceId":"main", "catalogId":"example", "dataModel":{"images":[blocked, blocked]},
+            "components":[{"id":"root","component":"Gallery","images":{"@path":"/images"}}]
+        }}))?,
+        now,
+    )?;
+    for _ in 0..3 {
+        assert!(session.advance(now, None).errors.is_empty());
+        assert_eq!(count.load(Ordering::Relaxed), 2);
+    }
+    for (url, total) in [(changed, 3), (allowed, 3), (changed, 4)] {
+        session.write_binding("main", &DataScope::default(), "/images/0", json!(url))?;
+        assert!(session.advance(now, None).errors.is_empty());
+        assert_eq!(count.load(Ordering::Relaxed), total);
+        let tree = session.node_tree("main").ok_or("missing tree")?;
+        let root = tree
+            .node(tree.root().ok_or("missing root")?)
+            .ok_or("missing gallery")?;
+        let expected = if url == allowed {
+            json!([allowed])
+        } else {
+            json!([])
+        };
+        assert_eq!(root.properties["images"].value, expected);
+    }
+    session.unmount_tree("main");
+    session.mount_tree("main");
+    session.advance(now, None);
+    assert_eq!(count.load(Ordering::Relaxed), 6);
+    for total in [8, 10] {
+        session
+            .processor()
+            .resolve_components("main", &LocalFunctions::default())?;
+        assert_eq!(count.load(Ordering::Relaxed), total);
     }
     Ok(())
 }
