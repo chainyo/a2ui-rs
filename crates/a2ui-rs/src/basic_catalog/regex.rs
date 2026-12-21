@@ -47,3 +47,47 @@ pub(super) fn matches(pattern: &str, value: &str) -> Result<bool, Error> {
         .is_match(value)
         .map_err(|error| Error::Match(Box::new(error)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Parser;
+
+    #[test]
+    fn checks_repeat_limits_and_backtracking_cost() {
+        for pattern in [
+            r"(a?){1000}",
+            r"(a{1,2})+",
+            r"(a|ab){13}",
+            r"^(?:a|ab){11,12}a$",
+            r"^(?:a|ab|c){8}$",
+            r"^a+a{0,65}b$",
+            r"(?=a(?=b))",
+            r".*a.*b",
+            r"^.*a.*a.*a.*b$",
+            r"^.*(?=.*a.*b)$",
+            r"(?:){17}",
+        ] {
+            assert!(
+                Parser::parse(pattern)
+                    .and_then(|tree| tree.validate())
+                    .is_err(),
+                "{pattern}"
+            );
+        }
+        for pattern in [
+            r"^(?:a|ab){11,12}c$",
+            r"^a+a{1,65}b$",
+            r"^.*foo.*bar$",
+            r"^(?=.*\d).{8,}$",
+            r"^(?:foo|bar|baz){1,5}$",
+            r"(?:){16}",
+        ] {
+            assert!(
+                Parser::parse(pattern)
+                    .and_then(|tree| tree.validate())
+                    .is_ok(),
+                "{pattern}"
+            );
+        }
+    }
+}

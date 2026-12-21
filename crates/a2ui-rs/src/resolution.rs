@@ -350,9 +350,10 @@ impl<'a, 'f> Resolver<'a, 'f> {
             .iter()
             .map(|component| (component.id.as_str(), component))
             .collect::<BTreeMap<_, _>>();
+        let mut remaining = crate::validation::MAX_EXPANDED_NODES;
         components
             .get("root")
-            .map(|root| self.component(&components, root, &DataScope::default(), 0))
+            .map(|root| self.component(&components, root, &DataScope::default(), 0, &mut remaining))
             .transpose()
     }
 
@@ -362,7 +363,11 @@ impl<'a, 'f> Resolver<'a, 'f> {
         component: &Component,
         scope: &DataScope,
         depth: usize,
+        remaining: &mut usize,
     ) -> Result<ResolvedComponent, ResolveError> {
+        *remaining = remaining
+            .checked_sub(1)
+            .ok_or(ResolveError::ExpandedNodeLimit)?;
         if depth > MAX_DEPTH {
             return Err(ResolveError::Depth);
         }
@@ -384,11 +389,17 @@ impl<'a, 'f> Resolver<'a, 'f> {
                 continue;
             };
             if let Some(path) = collection {
-                for item in scope.collection(self.data, path)? {
-                    children.push(self.component(components, child, &item, depth + 1)?);
+                for item in scope.collection_scopes(self.data, path)? {
+                    children.push(self.component(
+                        components,
+                        child,
+                        &item,
+                        depth + 1,
+                        remaining,
+                    )?);
                 }
             } else {
-                children.push(self.component(components, child, scope, depth + 1)?);
+                children.push(self.component(components, child, scope, depth + 1, remaining)?);
             }
         }
         Ok(ResolvedComponent {
@@ -866,6 +877,9 @@ pub enum ResolveError {
     /// The value or component exceeds the nesting limit.
     #[error("Global recursion limit exceeded during resolution")]
     Depth,
+    /// The expanded snapshot has more than 10,000 nodes.
+    #[error("Expanded component tree limit exceeded")]
+    ExpandedNodeLimit,
     /// The former standalone function depth error, retained for API compatibility.
     #[error("Maximum functionCall depth exceeded")]
     FunctionDepth,

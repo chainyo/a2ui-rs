@@ -21,6 +21,7 @@ use crate::resolution::{
 };
 use crate::surface::{Surface, SurfaceError, SurfaceStore};
 
+pub(crate) const MAX_EXPANDED_NODES: usize = 10_000;
 const MAX_COMPONENT_DEPTH: usize = 50;
 const MAX_PAYLOAD_DEPTH: usize = 50;
 // The envelope, operation, components array, and component precede a property.
@@ -477,9 +478,10 @@ impl CatalogRegistry {
         let schema = catalog.component_schema(&component.component);
         let payload = Value::Object(component.properties.clone().into_iter().collect());
         let children = catalog
-            .child_references(schema, &payload)
+            .inspect_payload(schema, &payload)
+            .children
             .into_iter()
-            .map(|(id, field)| (id.to_owned(), field))
+            .map(|child| (child.id.to_owned(), (child.field, child.pointer)))
             .collect();
         Ok(Node {
             kind: &component.component,
@@ -503,6 +505,9 @@ impl CatalogRegistry {
                     path: format!("{base}/id"),
                 });
             }
+        }
+        for (index, component) in batch.as_slice().iter().enumerate() {
+            let base = component_path(index);
             if !is_identifier(&component.component) {
                 return Err(ValidationError::InvalidComponentType {
                     name: component.component.clone(),
@@ -769,7 +774,7 @@ impl Topology {
             if !node.children.is_empty() {
                 containers.insert(id.to_owned());
             }
-            for child in node.children.keys() {
+            for (child, _) in &node.children {
                 parents
                     .entry(child.clone())
                     .or_default()
@@ -830,7 +835,7 @@ impl Topology {
 struct Node<'a> {
     kind: &'a str,
     schema: &'a Value,
-    children: BTreeMap<String, (String, Location)>,
+    children: Vec<(String, (String, Location))>,
     index: Option<usize>,
 }
 
@@ -909,7 +914,7 @@ fn validate_graph(
     } else {
         Ok(heights
             .values()
-            .all(|&height| height <= MAX_COMPONENT_DEPTH))
+            .all(|bounds| bounds.height <= MAX_COMPONENT_DEPTH))
     }
 }
 
@@ -954,39 +959,50 @@ fn validate_parent(
     }
 }
 
+#[derive(Clone, Copy)]
+struct Bounds {
+    height: usize,
+    size: usize,
+}
+
 fn walk<'a>(
     graph: &'a BTreeMap<&str, Node<'_>>,
     id: &'a str,
     depth: usize,
-    heights: &mut BTreeMap<&'a str, usize>,
+    cache: &mut BTreeMap<&'a str, Bounds>,
     active: &mut BTreeSet<&'a str>,
-) -> Result<usize, ValidationError> {
+) -> Result<Bounds, ValidationError> {
     if depth > MAX_COMPONENT_DEPTH {
         return Err(ValidationError::ComponentDepth);
     }
-    if let Some(&height) = heights.get(id) {
-        return if depth + height - 1 > MAX_COMPONENT_DEPTH {
-            Err(ValidationError::ComponentDepth)
-        } else {
-            Ok(height)
-        };
+    if let Some(&bounds) = cache.get(id) {
+        if depth + bounds.height - 1 > MAX_COMPONENT_DEPTH {
+            return Err(ValidationError::ComponentDepth);
+        }
+        return Ok(bounds);
     }
     if !active.insert(id) {
         return Err(ValidationError::CircularReference(id.to_owned()));
     }
-    let mut height = 1;
+    let mut bounds = Bounds { height: 1, size: 1 };
     if let Some(node) = graph.get(id) {
-        for child in node
-            .children
-            .keys()
-            .filter(|child| graph.contains_key(child.as_str()))
-        {
-            height = height.max(1 + walk(graph, child, depth + 1, heights, active)?);
+        // Count each reference. A missing child occupies one place until its definition arrives.
+        for (child, _) in &node.children {
+            if graph.contains_key(child.as_str()) {
+                let below = walk(graph, child, depth + 1, cache, active)?;
+                bounds.height = bounds.height.max(1 + below.height);
+                bounds.size += below.size;
+            } else {
+                bounds.size += 1;
+            }
+            if bounds.size > MAX_EXPANDED_NODES {
+                return Err(ValidationError::ExpandedNodeLimit);
+            }
         }
     }
     active.remove(id);
-    heights.insert(id, height);
-    Ok(height)
+    cache.insert(id, bounds);
+    Ok(bounds)
 }
 
 /// An error from an incoming JSON message or batch.
@@ -1108,6 +1124,9 @@ pub enum ValidationError {
     /// The graph exceeds the component depth limit.
     #[error("Global recursion limit exceeded in component graph")]
     ComponentDepth,
+    /// The expanded component tree has more than 10,000 nodes.
+    #[error("Expanded component tree limit exceeded")]
+    ExpandedNodeLimit,
     /// A component property exceeds the nesting limit.
     #[error("Global recursion limit exceeded in component properties")]
     PayloadDepth,
@@ -1208,6 +1227,8 @@ impl ValidationError {
                 | Self::DanglingReference { .. }
                 | Self::Orphan(_) => "INTEGRITY_ERROR",
                 Self::SelfReference(_)
+                | Self::ExpandedNodeLimit
+                | Self::ComponentDepth
                 | Self::CircularReference(_)
                 | Self::PayloadDepth
                 | Self::DataModelDepth => "RECURSION_LIMIT_EXCEEDED",

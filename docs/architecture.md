@@ -80,6 +80,9 @@ Components can arrive in any order across messages.
 An error leaves the surface unchanged.
 
 Supply a `ValidationConfig` to check missing references, cycles, depth, and reachability from `root`.
+The processor rejects an expanded tree with more than 10,000 nodes when you supply this configuration.
+Each reference counts separately. A missing child counts as one node.
+Snapshots also stop at this limit, including items from collections.
 Omitted flags in this configuration default to `false`.
 Use `apply_with_config` to set the rules for one message.
 The next call to `apply` uses the processor's rules.

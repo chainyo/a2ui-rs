@@ -674,6 +674,7 @@ fn transaction_surface(message: &AgentToRendererMessage) -> Result<&str, TestErr
 fn error_category(error: &ValidationError, expected: &Value, case: &Case) -> &'static str {
     match error {
         ValidationError::ComponentDepth
+        | ValidationError::ExpandedNodeLimit
         | ValidationError::FunctionDepth
         | ValidationError::PayloadDepth
         | ValidationError::DataModelDepth
@@ -709,7 +710,8 @@ fn assert_transaction_error(
     let message = error.to_string();
     let category = match error {
         ValidationError::CircularReference(_) if case.action == "validate" => "RecursionError",
-        ValidationError::PayloadDepth
+        ValidationError::ExpandedNodeLimit
+        | ValidationError::PayloadDepth
         | ValidationError::FunctionDepth
         | ValidationError::DataModelDepth => "RecursionError",
         ValidationError::Surface(
