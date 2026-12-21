@@ -57,7 +57,83 @@ Enable the `basic-catalog` feature to use local validators, formatting functions
 cargo add a2ui-rs --features basic-catalog
 ```
 
-Load the Basic Catalog schema and register the functions your app needs. [Basic Catalog setup](https://github.com/chainyo/a2ui-rs/blob/main/docs/architecture.md#basic-catalog-functions)
+Load the Basic Catalog schema. Register the functions your app needs. [Basic Catalog setup](https://github.com/chainyo/a2ui-rs/blob/main/docs/architecture.md#basic-catalog-functions)
+
+## URL policy
+
+The default policy permits all HTTP and HTTPS hosts.
+Use an allowlist to restrict the hosts for media, navigation, and embedded content.
+The SDK applies the URL policy only to component properties with URL annotations and to the `openUrl` action.
+
+Save the [v1.0 Basic Catalog](https://raw.githubusercontent.com/a2ui-project/a2ui/1ff5fdafe9b0d2d8ea310ef5e7ebc7742e12bd9d/catalogs/basic/v1/catalog.json) as `catalog.json` in your project root.
+Add the JSON parser with `cargo add serde_json`.
+Run this example from the project root.
+
+```rust
+use a2ui_rs::{
+    catalog::Catalog,
+    resolution::LocalFunctions,
+    url_policy::{UrlContext, UrlPolicy},
+    validation::MessageProcessor,
+};
+use serde_json::json;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let document = serde_json::from_slice(&std::fs::read("catalog.json")?)?;
+    let catalog = Catalog::from_document(document)?;
+    let catalog_id = catalog.id().to_owned();
+
+    let mut policy = UrlPolicy::allowlist();
+    policy.allow_host(UrlContext::Media, "cdn.example.com:443")?;
+    policy.allow_host(UrlContext::Navigation, "shop.example.com:443")?;
+    let mut processor = MessageProcessor::default().with_url_policy(policy);
+    processor.add_catalog(catalog)?;
+
+    processor.apply_json(&json!({
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "product",
+            "catalogId": catalog_id,
+            "components": [{
+                "id": "root", "component": "Image",
+                "url": "https://shop.example.com/photo.png"
+            }]
+        }
+    }))?;
+    let image = processor
+        .resolve_components("product", &LocalFunctions::default())?
+        .ok_or("Missing image")?;
+    assert!(image.properties["url"].is_null());
+    Ok(())
+}
+```
+
+The policy permits `shop.example.com` for navigation only.
+The image URL resolves to `null` because the media list permits only `cdn.example.com` on port 443.
+See [URL policy](https://github.com/chainyo/a2ui-rs/blob/main/docs/architecture.md#url-policy) for custom catalogs, warnings, and URL rewrites.
+
+## Upgrade from 0.4.x to 0.5.0
+
+The protocol version stays at A2UI v1.0.
+
+1. Set the `a2ui-rs` dependency version to `"0.5"` in `Cargo.toml`. Keep the features your application uses.
+2. Replace your local Basic Catalog with the [catalog in the URL policy example](#url-policy).
+   Earlier catalogs can load without URL annotations. The SDK cannot check unmarked media properties.
+   For custom catalogs, set `x-a2ui-url-context` to `media`, `navigation`, or `embed` on each URL property schema.
+3. Use `Catalog::from_document(document)` to load the catalog with the common types schema from the SDK.
+   If you use `Catalog::from_json`, supply the matching [common types schema](https://github.com/a2ui-project/a2ui/blob/1ff5fdafe9b0d2d8ea310ef5e7ebc7742e12bd9d/specification/v1_0/json/common_types.json).
+4. Remove `Action.extra` from struct literals. Set `catalog_id` to `None` for the default catalog.
+   For other catalogs, use `Some(id)`. Put application data in `context` or `metadata.extensions`.
+5. Add a fallback arm (`_ => ...`) to matches on `ValidationError` and `ResolveError`. Both enums are now non-exhaustive.
+
+### Behavior changes
+
+- Actions and v1.0 renderer capabilities reject unknown fields. Agent function names cannot be empty or start with `@`.
+- Active surfaces can use new catalogs. Function calls preserve explicit `null` arguments.
+- For a failed `@call` check, the rule message overrides the function message. For `@path`, the result message takes precedence.
+- With a `ValidationConfig`, the processor rejects component trees that expand to more than 10,000 nodes. Snapshots always apply this limit.
+- The Basic Catalog rejects more regular expressions that can cause excessive backtracking.
+- The `openUrl` callback receives the permitted URL with its original spelling unless the policy rewrites it.
 
 ## Headless examples
 
