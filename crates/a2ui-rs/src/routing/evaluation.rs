@@ -229,7 +229,20 @@ impl Tick<'_, '_, '_> {
         let kinds = catalog
             .inspect_payload(catalog.component_schema(&component.component), &payload)
             .properties;
-        self.resolve(context, value, &Location::default(), &kinds)
+        let kind = component.component.clone();
+        let catalog_id = catalog.id().to_owned();
+        let mut result = self.resolve(context, value, &Location::default(), &kinds)?;
+        if let Progress::Ready(Some(resolved)) = &mut result {
+            self.lookup_catalog(context.surface, &catalog_id)?
+                .filter_urls(
+                    self.rpc.processor().url_policy(),
+                    context.surface,
+                    &kind,
+                    name,
+                    resolved,
+                );
+        }
+        Ok(result)
     }
 
     fn event(
@@ -698,8 +711,28 @@ impl Tick<'_, '_, '_> {
             }
             let original = surface.data_model();
             let mut data = original.clone();
-            let value = action(args, &mut ActionContext::new(context.scope, &mut data))
-                .map_err(|error| RoutingError::new("EXECUTION_ERROR", error))?;
+            let policy = self.rpc.processor().url_policy();
+            let mut rewritten;
+            let args = if call.name == "openUrl" {
+                let input = args.get("url").and_then(Value::as_str).ok_or_else(|| {
+                    RoutingError::new("EXECUTION_ERROR", "openUrl requires a URL")
+                })?;
+                let output = policy
+                    .check(crate::url_policy::UrlContext::Navigation, input)
+                    .ok_or_else(|| {
+                        RoutingError::new("URL_BLOCKED", crate::url_policy::redact(input))
+                    })?;
+                rewritten = args.clone();
+                rewritten.insert("url".into(), Value::String(output));
+                &rewritten
+            } else {
+                args
+            };
+            let value = action(
+                args,
+                &mut ActionContext::new(context.scope, &mut data, policy),
+            )
+            .map_err(|error| RoutingError::new("EXECUTION_ERROR", error))?;
             if &data != original {
                 self.rpc
                     .write_binding(

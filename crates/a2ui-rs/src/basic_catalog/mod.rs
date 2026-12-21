@@ -1,7 +1,6 @@
 //! Local functions for the A2UI v1.0 Basic Catalog.
 
 use serde_json::{Value, json};
-use url::Url;
 
 use crate::protocol::JsonObject;
 use crate::resolution::{LocalFunctions, to_boolean};
@@ -13,7 +12,7 @@ pub use formatting::{FormattingOptions, FormattingOptionsError, register_formatt
 
 /// Registers the `openUrl` action for a loaded v1.0 Basic Catalog.
 ///
-/// The callback receives a parsed, absolute HTTP, HTTPS, mailto, or tel URL.
+/// The callback receives the URL after the navigation policy permits it.
 /// Call `RoutingSession::advance` during the user gesture to run the callback.
 /// Return an error from the callback if the host cannot open the URL.
 pub fn register_open_url<'a>(
@@ -26,11 +25,7 @@ pub fn register_open_url<'a>(
             .get("url")
             .and_then(Value::as_str)
             .ok_or("openUrl requires a URL")?;
-        let url = Url::parse(input).map_err(|error| format!("Invalid openUrl URL: {error}"))?;
-        if !matches!(url.scheme(), "http" | "https" | "mailto" | "tel") {
-            return Err("openUrl does not allow this URL scheme".into());
-        }
-        open(url.as_str())?;
+        open(input)?;
         Ok(Value::Null)
     });
 }

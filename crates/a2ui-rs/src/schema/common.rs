@@ -11,7 +11,7 @@ pub fn common_types_schema() -> Value {
         (
             "ComponentId",
             described(
-                kind("string"),
+                json!({"type":"string","pattern":r"^[\p{XID_Start}_][\p{XID_Continue}]*$"}),
                 "The unique identifier for a component, used for both definitions and references within the same surface.",
             ),
         ),

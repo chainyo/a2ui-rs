@@ -23,6 +23,7 @@ pub(super) fn supports(suite: &str, case: &Case) -> bool {
                     | "IndexSystemFunction"
                     | "Surface"
                     | "DynamicValue"
+                    | "ComponentId"
                     | "ChildList"
             )
         )
@@ -46,7 +47,13 @@ pub(super) fn execute(upstream: &Path, case: &Case) -> Result<(), TestError> {
                 .remove("component");
             Ok(output)
         }),
-        Some(definition @ ("IndexSystemFunction" | "Surface" | "DynamicValue" | "ChildList")) => {
+        Some(
+            definition @ ("IndexSystemFunction"
+            | "Surface"
+            | "DynamicValue"
+            | "ComponentId"
+            | "ChildList"),
+        ) => {
             let catalog = fixture_catalog(upstream, definition)?;
             assert_steps(case, |value| {
                 let component = serde_json::from_value::<Component>(json!({

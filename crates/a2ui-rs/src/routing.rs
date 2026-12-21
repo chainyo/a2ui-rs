@@ -79,7 +79,12 @@ impl RoutingError {
         );
         RendererToAgentMessage::V1(RendererToAgent::Error(RendererError::Generic(
             GenericError {
-                code: self.code.to_owned(),
+                code: if self.code == "URL_BLOCKED" {
+                    "EXECUTION_ERROR"
+                } else {
+                    self.code
+                }
+                .to_owned(),
                 message: self.message,
                 target,
                 extra: BTreeMap::new(),

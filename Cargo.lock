@@ -14,6 +14,7 @@ dependencies = [
  "icu_experimental",
  "icu_locale_core",
  "icu_plurals",
+ "icu_properties",
  "icu_provider",
  "jiff",
  "jsonschema",

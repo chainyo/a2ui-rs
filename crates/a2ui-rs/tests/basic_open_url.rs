@@ -62,7 +62,7 @@ fn mounted_open_url_calls_the_host_only_for_an_allowed_url() -> Result<(), Box<d
     assert!(matches!(
         session.status(rejected),
         Some(EvaluationState::Failed(error))
-            if error.code == "EXECUTION_ERROR" && error.message.contains("URL scheme")
+            if error.code == "URL_BLOCKED" && error.message == "file:"
     ));
     assert!(session.advance(now, Some(&mut send)).errors.is_empty());
     assert_eq!(*opened.borrow(), ["https://example.com/shipments/123"]);

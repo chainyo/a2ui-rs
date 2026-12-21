@@ -78,6 +78,19 @@ impl MessageProcessor {
         }
     }
 
+    /// Sets the URL policy for all surfaces on this processor.
+    #[must_use]
+    pub fn with_url_policy(mut self, policy: crate::url_policy::UrlPolicy) -> Self {
+        self.catalogs.urls = policy;
+        self
+    }
+
+    /// Returns the policy for URLs that the host constructs.
+    #[must_use]
+    pub fn url_policy(&self) -> &crate::url_policy::UrlPolicy {
+        &self.catalogs.urls
+    }
+
     /// Registers a v1.0 catalog for active and new surfaces.
     ///
     /// # Errors
@@ -173,7 +186,8 @@ impl MessageProcessor {
         let surface = self
             .get(surface_id)
             .ok_or_else(|| SurfaceError::UnknownSurface(surface_id.to_owned()))?;
-        Resolver::new(surface, self.current_catalogs(), functions).component_tree(surface)
+        Resolver::new(surface, self.current_catalogs(), functions)
+            .component_tree(surface, surface_id)
     }
 
     /// Writes a bound value to the surface data model.
@@ -523,17 +537,7 @@ impl CatalogRegistry {
             }
             validate_metadata_nesting(component.metadata.as_ref(), COMPONENT_PROPERTY_DEPTH)?;
             let catalog = self.require(component.catalog_id.as_deref().or(default_catalog))?;
-            let result = catalog.validate_component_at(component, Some(&base));
-            match result {
-                Err(CatalogError::UnknownEntry(name)) if !config.allow_unknown_elements => {
-                    return Err(ValidationError::UnknownComponent {
-                        name,
-                        path: format!("{base}/component"),
-                    });
-                }
-                result => check_entry(result, config)?,
-            }
-            let base = Location::new().join("components").join(index);
+            let location = Location::new().join("components").join(index);
             for (name, property) in &component.properties {
                 self.validate_calls(
                     property,
@@ -541,7 +545,7 @@ impl CatalogRegistry {
                     None,
                     config,
                     0,
-                    &base.join(name.as_str()),
+                    &location.join(name.as_str()),
                 )?;
             }
             if let Some(accessibility) = &component.accessibility {
@@ -558,8 +562,18 @@ impl CatalogRegistry {
                     None,
                     config,
                     0,
-                    &base.join("@accessibility"),
+                    &location.join("@accessibility"),
                 )?;
+            }
+            let result = catalog.validate_component_at(component, Some(&base));
+            match result {
+                Err(CatalogError::UnknownEntry(name)) if !config.allow_unknown_elements => {
+                    return Err(ValidationError::UnknownComponent {
+                        name,
+                        path: format!("{base}/component"),
+                    });
+                }
+                result => check_entry(result, config)?,
             }
         }
         Ok(())

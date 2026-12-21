@@ -119,11 +119,22 @@ impl DataScope {
 pub struct ActionContext<'a> {
     scope: &'a DataScope,
     data: &'a mut DataModel,
+    urls: &'a crate::url_policy::UrlPolicy,
 }
 
 impl<'a> ActionContext<'a> {
-    pub(crate) fn new(scope: &'a DataScope, data: &'a mut DataModel) -> Self {
-        Self { scope, data }
+    pub(crate) fn new(
+        scope: &'a DataScope,
+        data: &'a mut DataModel,
+        urls: &'a crate::url_policy::UrlPolicy,
+    ) -> Self {
+        Self { scope, data, urls }
+    }
+
+    /// Returns the policy for URLs that the action constructs.
+    #[must_use]
+    pub fn url_policy(&self) -> &crate::url_policy::UrlPolicy {
+        self.urls
     }
 
     /// Reads data at a relative or absolute path on the action's surface.
@@ -344,6 +355,7 @@ impl<'a, 'f> Resolver<'a, 'f> {
     pub(crate) fn component_tree(
         &self,
         surface: &Surface,
+        surface_id: &str,
     ) -> Result<Option<ResolvedComponent>, ResolveError> {
         let components = surface
             .components()
@@ -353,7 +365,16 @@ impl<'a, 'f> Resolver<'a, 'f> {
         let mut remaining = crate::validation::MAX_EXPANDED_NODES;
         components
             .get("root")
-            .map(|root| self.component(&components, root, &DataScope::default(), 0, &mut remaining))
+            .map(|root| {
+                self.component(
+                    &components,
+                    root,
+                    &DataScope::default(),
+                    0,
+                    &mut remaining,
+                    surface_id,
+                )
+            })
             .transpose()
     }
 
@@ -364,6 +385,7 @@ impl<'a, 'f> Resolver<'a, 'f> {
         scope: &DataScope,
         depth: usize,
         remaining: &mut usize,
+        surface_id: &str,
     ) -> Result<ResolvedComponent, ResolveError> {
         *remaining = remaining
             .checked_sub(1)
@@ -381,7 +403,15 @@ impl<'a, 'f> Resolver<'a, 'f> {
         };
         let mut properties = JsonObject::new();
         for (name, value) in raw.as_object().into_iter().flatten() {
-            properties.insert(name.clone(), resolver.value(scope, value)?);
+            let mut output = resolver.value(scope, value)?;
+            catalog.filter_urls(
+                &self.catalogs.urls,
+                surface_id,
+                &component.component,
+                name,
+                &mut output,
+            );
+            properties.insert(name.clone(), output);
         }
         let mut children = Vec::new();
         for ChildReference { id, collection, .. } in shape.children {
@@ -396,10 +426,18 @@ impl<'a, 'f> Resolver<'a, 'f> {
                         &item,
                         depth + 1,
                         remaining,
+                        surface_id,
                     )?);
                 }
             } else {
-                children.push(self.component(components, child, scope, depth + 1, remaining)?);
+                children.push(self.component(
+                    components,
+                    child,
+                    scope,
+                    depth + 1,
+                    remaining,
+                    surface_id,
+                )?);
             }
         }
         Ok(ResolvedComponent {

@@ -223,9 +223,24 @@ The session applies a successful function's writes before it runs the next step.
 If a function fails, the action stops. The session keeps the writes from earlier successful functions.
 Event context entries resolve in order. An error stops the event before dispatch.
 
+## URL policy
+
+Use `MessageProcessor::with_url_policy` to set one policy for all surfaces.
+The default policy checks URL syntax and schemes. It permits all hosts.
+Use `UrlPolicy::allowlist` to restrict destinations. Add hosts separately for media, navigation, and embedded content.
+An empty list blocks HTTP and HTTPS for that context. Listed hosts require HTTPS unless you enable HTTP.
+
+Use `UrlContext::mark` to set `x-a2ui-url-context` on a property schema.
+The loader rejects invalid contexts and unsupported locations.
+The resolver checks the final value after it evaluates bindings and calls.
+It sets a blocked property to null and removes blocked strings from arrays.
+Use `UrlPolicy::on_warning` to receive local warnings with a redacted URL.
+Use `UrlPolicy::set_rewrite` to change a permitted URL. The baseline checks the replacement before use.
+
 Use `basic_catalog::register_open_url` to give the Basic Catalog a host callback.
-The SDK accepts absolute URLs with the `http`, `https`, `mailto`, and `tel` schemes.
-The callback receives the parsed URL. A successful call completes without a value or an agent action event.
+After user activation, the SDK checks the URL for navigation.
+The callback receives the permitted URL. A successful call completes without a value or an agent action event.
+Blocked navigation gives a local `URL_BLOCKED` error. The wire code is `EXECUTION_ERROR`.
 Call `advance` during the user gesture to run the callback.
 User activation expires after the first call to `advance` that evaluates the action.
 

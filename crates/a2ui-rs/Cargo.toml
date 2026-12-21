@@ -29,7 +29,6 @@ basic-catalog = [
   "dep:icu_plurals",
   "dep:icu_provider",
   "dep:jiff",
-  "dep:url",
   "dep:writeable",
 ]
 
@@ -51,7 +50,8 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 unicode-ident.workspace = true
-url = { workspace = true, optional = true }
+url.workspace = true
+icu_properties.workspace = true
 writeable = { workspace = true, optional = true }
 
 [dev-dependencies]
