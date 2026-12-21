@@ -204,15 +204,6 @@ The harness checks this boundary and verifies that finite arguments still route 
 Use the routing diagnostic for runtimes that accept non-finite values during expression evaluation.
 Use JSON boundary rejection for runtimes with JSON-only values.
 
-### Check rule message precedence
-
-The v1.0 protocol uses a failed function's message when the function supplies one.
-The rule message supplies a fallback when the function omits its message.
-The rule order fixture expects the fallback in place of the email function's message.
-The harness checks the function's message and the fixture's rule order.
-Use the email function's message in the corresponding error and result expectations.
-Keep the order, warning, and length fallback assertions.
-
 ## Updates
 
 Dependabot checks the submodule each day and opens a pull request for an updated pin.

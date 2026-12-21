@@ -39,7 +39,10 @@ Metadata accepts only its `extensions` field. Extension keys use the Unicode XID
 Function outcomes contain exactly one value or error.
 Generic renderer errors contain exactly one surface or function correlation target.
 Reserved validation error codes require the validation error shape.
-Additional component and action properties cannot overwrite typed envelope fields during serialization.
+Additional component properties cannot overwrite typed envelope fields during serialization.
+Actions and v1.0 capabilities reject unknown fields.
+An action includes `catalogId` if the source component uses a different catalog from the surface default.
+Agent calls reject empty function names and names that start with `@`.
 
 ## Schema export
 

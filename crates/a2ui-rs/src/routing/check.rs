@@ -51,7 +51,8 @@ impl ValidationResult {
     pub fn extra(&self) -> &JsonObject {
         &self.extra
     }
-    pub(super) fn from_check(state: &EvaluationState, message: Option<String>) -> Self {
+    pub(super) fn from_check(state: &EvaluationState, rule: CheckRule) -> Self {
+        let message = rule.message;
         let (mut result, fallback) = match state {
             EvaluationState::Ready(value) => (Self::from_value(value), message),
             EvaluationState::Failed(error) => (
@@ -61,7 +62,11 @@ impl ValidationResult {
             EvaluationState::Pending | EvaluationState::Cancelled => (Self::new(true), None),
         };
         if !result.valid {
-            result.message = result.message.or(fallback);
+            result.message = if rule.condition.get("@call").is_some() {
+                fallback.or(result.message)
+            } else {
+                result.message.or(fallback)
+            };
             result.severity = result.severity.or(Some(ValidationSeverity::Error));
         }
         result
