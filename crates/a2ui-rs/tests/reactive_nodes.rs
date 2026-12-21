@@ -14,7 +14,7 @@ use a2ui_rs::validation::{MessageProcessor, ValidationConfig, ValidationError};
 use serde_json::{Value, json};
 
 #[test]
-fn mixes_catalogs_available_when_the_surface_was_created() -> Result<(), Box<dyn Error>> {
+fn adds_a_catalog_to_active_and_future_surfaces() -> Result<(), Box<dyn Error>> {
     let mut session = session(false)?;
     let now = Instant::now();
     let fixture: Value = serde_json::from_str(include_str!(
@@ -33,7 +33,6 @@ fn mixes_catalogs_available_when_the_surface_was_created() -> Result<(), Box<dyn
     let common = serde_json::from_slice(&fs::read(
         upstream.join("specification/v1_0/json/common_types.json"),
     )?)?;
-    session.add_catalog(Catalog::from_json(fixture["catalog"].clone(), &common)?)?;
     let rejected = session.receive(serde_json::from_value(fixture["update"].clone())?, now);
     assert!(matches!(
         rejected,
@@ -42,6 +41,20 @@ fn mixes_catalogs_available_when_the_surface_was_created() -> Result<(), Box<dyn
     ));
     assert!(session.advance(now, None).nodes.is_empty());
     assert_eq!(layout(&session)?, earlier_layout);
+    session.add_catalog(Catalog::from_json(fixture["catalog"].clone(), &common)?)?;
+    receive(
+        &mut session,
+        now,
+        serde_json::from_value(fixture["update"].clone())?,
+    )?;
+    let (root, children) = layout(&session)?;
+    assert_eq!(root, earlier_layout.0);
+    assert_eq!(children.len(), 2);
+    let badge = session
+        .node_tree("shipment")
+        .and_then(|tree| tree.node(children[1]))
+        .ok_or("missing badge")?;
+    assert_eq!(badge.properties["label"].value, json!("Express delivery"));
 
     let mut create = fixture["create"].clone();
     create["createSurface"]["surfaceId"] = json!("later-shipment");

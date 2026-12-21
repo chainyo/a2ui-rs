@@ -7,7 +7,7 @@ use super::{
     ACCESSIBILITY_PROPERTY, Evaluation, EvaluationId, EvaluationState, RoutingError,
     RoutingSession, RoutingUpdate, Task,
 };
-use crate::catalog::{CatalogView, PropertyKind};
+use crate::catalog::{CatalogRegistry, PropertyKind};
 use crate::data_model::DataModel;
 use crate::protocol::Metadata;
 use crate::resolution::DataScope;
@@ -378,7 +378,7 @@ impl RoutingSession<'_> {
             return;
         };
         if layout_changed {
-            tree.definitions = definitions(model, processor.surface_catalogs(model));
+            tree.definitions = definitions(model, processor.current_catalogs());
             tree.has_collections = tree.definitions.values().any(|definition| {
                 definition
                     .children
@@ -566,7 +566,7 @@ struct ChildDefinition {
     collection: Option<String>,
 }
 
-fn definitions(surface: &Surface, catalogs: CatalogView<'_>) -> BTreeMap<String, Definition> {
+fn definitions(surface: &Surface, catalogs: &CatalogRegistry) -> BTreeMap<String, Definition> {
     surface
         .components()
         .iter()

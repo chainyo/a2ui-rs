@@ -216,7 +216,7 @@ impl RpcHandler {
             .as_deref()
             .or(surface.catalog_id())
             .ok_or_else(|| invalid("Surface has no default catalogId"))?;
-        let catalogs = self.processor.surface_catalogs(surface);
+        let catalogs = self.processor.current_catalogs();
         let catalog = catalogs
             .get(catalog_id)
             .ok_or_else(|| invalid(format!("Catalog not found: {catalog_id}")))?;
@@ -393,7 +393,7 @@ impl RpcHandler {
                 .processor
                 .get(id)
                 .ok_or_else(|| invalid(format!("Unknown surface: {id}")))?;
-            Resolver::new(surface, self.processor.surface_catalogs(surface), functions)
+            Resolver::new(surface, self.processor.current_catalogs(), functions)
         } else {
             Resolver::with_context(&empty, None, self.processor.current_catalogs(), functions)
         };

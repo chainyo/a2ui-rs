@@ -149,8 +149,8 @@ The incoming envelope cases check the field path or function call ID in the rend
 ## Catalog registration
 
 The `add_catalog` cases register a catalog between messages and check which surfaces can use it.
-The case for an earlier surface uses `catalogId` for a component override.
-The harness passes that override as `@catalogId`, the v1.0 component envelope field.
+They check that an active surface can use a new v1.0 catalog.
+The loader rejects catalogs for incompatible versions.
 
 ## Catalog documents
 
@@ -183,17 +183,6 @@ The missing-name fixture expects `INVALID_ACTION` during dispatch.
 The harness verifies catalog rejection and keeps the dispatch assertion pending.
 
 ## Fixture discrepancies
-
-### RPC activation
-
-The v1.0 catalog schema requires `rendererOnly` for functions that require user activation.
-The RPC activation fixtures supply `rendererOrAgent` for those functions.
-The harness checks catalog rejection and RPC denial for direct and nested calls.
-It also checks gesture handling through a local renderer action.
-
-Use renderer actions to test execution with and without a gesture.
-Use a renderer RPC case to test denial of a `rendererOnly` function.
-Use an ungated `rendererOrAgent` function to test successful renderer RPC.
 
 ### Non-finite arguments
 

@@ -2,11 +2,9 @@ use serde_json::{Map, Value, json};
 
 use crate::protocol::{IMPLICIT_SURFACE_COMPONENT, Live};
 
-use super::{described, document, kind, local, object, reference};
+use super::{described, document, kind, local, object};
 
 /// Builds the v1.0 Common Types JSON Schema.
-///
-/// Register the active catalog to resolve the function references.
 #[must_use]
 pub fn common_types_schema() -> Value {
     let definitions = [
@@ -274,12 +272,16 @@ fn function_call() -> Value {
         json!({
             "type": "object",
             "allOf": [local("FunctionCommon"), one_of([
-                reference("catalog.json#/$defs/anyFunction"),
                 local("IndexSystemFunction"),
+                object([
+                    ("@call", json!({"type":"string","pattern":"^[^@]"})),
+                    ("catalogId", kind("string")),
+                    ("args", described(json!({"type":"object","additionalProperties":true}),
+                        "Arguments passed to the function, validated against the resolved catalog's function schema when declared.")),
+                ], &["@call"]),
             ])],
-            "unevaluatedProperties": false,
         }),
-        "Invokes a named function, combining common function properties with the catalog function definition.",
+        "Invokes a named function, either a reserved system function (such as @index) or a catalog/agent function validated against its resolved catalog.",
     )
 }
 
@@ -296,7 +298,10 @@ fn check_rule() -> Value {
                 ),
                 (
                     "message",
-                    described(kind("string"), "Optional fallback error message."),
+                    described(
+                        kind("string"),
+                        "Optional error message. Overrides the default message returned by a condition function call; used as a fallback when a @path-bound ValidationResult omits message.",
+                    ),
                 ),
             ],
             &["condition"],
@@ -389,7 +394,7 @@ fn function_response() -> Value {
                 ),
                 (
                     "value",
-                    json!({"description": "The return value of the function."}),
+                    json!({"description": "The return value of the function. For functions with returnType 'void', set value to null."}),
                 ),
                 (
                     "error",

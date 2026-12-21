@@ -633,7 +633,7 @@ impl Tick<'_, '_, '_> {
         let processor = self.rpc.processor();
         processor
             .get(surface)
-            .and_then(|surface| processor.surface_catalogs(surface).get(catalog))
+            .and_then(|_| processor.current_catalogs().get(catalog))
             .ok_or_else(|| {
                 RoutingError::new("CATALOG_ERROR", format!("Catalog not found: {catalog}"))
             })
@@ -715,7 +715,7 @@ impl Tick<'_, '_, '_> {
         }
         let resolver = Resolver::new(
             surface,
-            self.rpc.processor().surface_catalogs(surface),
+            self.rpc.processor().current_catalogs(),
             self.functions,
         );
         if call.name == "formatString" {

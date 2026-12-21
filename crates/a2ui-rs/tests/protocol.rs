@@ -87,7 +87,11 @@ fn round_trips_renderer_operations_and_extra_properties() -> TestResult {
 fn runs_upstream_renderer_schema_fixtures() -> TestResult {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/upstream/specification/v1_0/test/cases");
-    for file in ["renderer_messages.json", "function_response.json"] {
+    for file in [
+        "renderer_messages.json",
+        "function_response.json",
+        "call_agent_function_message.json",
+    ] {
         let fixture: Value = serde_json::from_slice(&fs::read(root.join(file))?)?;
         let tests = fixture["tests"].as_array().ok_or("fixture without tests")?;
         assert!(!tests.is_empty(), "empty upstream fixture: {file}");

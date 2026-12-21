@@ -61,8 +61,7 @@ The declared unions select the exported components and functions.
 Use `Catalog::validation_schema` to get a schema with local references.
 Use `Catalog::derive` to select or replace entries for a new catalog ID.
 
-Each new surface can use the catalogs registered at its creation.
-When you register a catalog, existing surfaces keep their catalog set.
+Active and new surfaces can use each registered v1.0 catalog.
 A duplicate catalog ID causes an error. The original catalog stays registered.
 
 Pass decoded messages to `MessageProcessor::apply` to validate them before storage.
