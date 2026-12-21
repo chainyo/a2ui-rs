@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::catalog::{Catalog, CatalogError, CatalogRegistry, CatalogView};
+use crate::catalog::{Catalog, CatalogError, CatalogRegistry};
 use crate::data_model::{self, DataError};
 use crate::expression::{Expression, is_identifier, parse_template};
 use crate::protocol::{
@@ -77,8 +77,7 @@ impl MessageProcessor {
         }
     }
 
-    /// Registers a catalog. New surfaces can use the catalog.
-    /// Active surfaces keep the catalogs available when they were created.
+    /// Registers a v1.0 catalog for active and new surfaces.
     ///
     /// # Errors
     /// Returns an error if a catalog with the same ID is already registered.
@@ -88,12 +87,8 @@ impl MessageProcessor {
             .map_err(ValidationError::DuplicateCatalog)
     }
 
-    pub(crate) fn current_catalogs(&self) -> CatalogView<'_> {
-        self.catalogs.current()
-    }
-
-    pub(crate) fn surface_catalogs(&self, surface: &Surface) -> CatalogView<'_> {
-        self.catalogs.view(surface.catalog_count())
+    pub(crate) fn current_catalogs(&self) -> &CatalogRegistry {
+        &self.catalogs
     }
 
     /// Returns the catalogs in registration order.
@@ -162,7 +157,7 @@ impl MessageProcessor {
         let surface = self
             .get(surface_id)
             .ok_or_else(|| SurfaceError::UnknownSurface(surface_id.to_owned()))?;
-        Resolver::new(surface, self.surface_catalogs(surface), functions).value(scope, value)
+        Resolver::new(surface, self.current_catalogs(), functions).value(scope, value)
     }
 
     /// Resolves a snapshot of the component instances below the root.
@@ -177,7 +172,7 @@ impl MessageProcessor {
         let surface = self
             .get(surface_id)
             .ok_or_else(|| SurfaceError::UnknownSurface(surface_id.to_owned()))?;
-        Resolver::new(surface, self.surface_catalogs(surface), functions).component_tree(surface)
+        Resolver::new(surface, self.current_catalogs(), functions).component_tree(surface)
     }
 
     /// Writes a bound value to the surface data model.
@@ -324,7 +319,7 @@ impl MessageProcessor {
                 let surface = self
                     .get(&update.surface_id)
                     .ok_or_else(|| SurfaceError::UnknownSurface(update.surface_id.clone()))?;
-                let catalogs = self.surface_catalogs(surface);
+                let catalogs = self.current_catalogs();
                 catalogs.normalize_components(surface.catalog_id(), &mut update.components)?;
                 let current = self.topologies.get(&update.surface_id);
                 if let Some(index) = catalogs.validate_batch(
@@ -356,8 +351,7 @@ impl MessageProcessor {
             AgentToRenderer::DeleteSurface(delete) => deleted = Some(delete.surface_id.clone()),
             _ => {}
         }
-        self.store
-            .apply_with_catalog_count(message, self.catalogs.len())?;
+        self.store.apply(message)?;
         if let Some((id, index)) = topology {
             self.topologies.insert(id, index);
         }
@@ -368,7 +362,7 @@ impl MessageProcessor {
     }
 }
 
-impl CatalogView<'_> {
+impl CatalogRegistry {
     fn require(&self, id: Option<&str>) -> Result<&Catalog, ValidationError> {
         let id = id.ok_or(ValidationError::MissingCatalog)?;
         self.get(id)
@@ -792,7 +786,7 @@ impl Topology {
 
     fn accepts_leaves(
         &self,
-        catalogs: &CatalogView<'_>,
+        catalogs: &CatalogRegistry,
         surface: &Surface,
         batch: &BTreeMap<&str, Node<'_>>,
         config: Option<ValidationConfig>,

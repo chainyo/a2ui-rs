@@ -256,10 +256,15 @@ impl Catalog {
         }
 
         let mut defs = own_defs.clone();
-        defs.entry("anyComponent")
-            .or_insert_with(|| entry_union("components", components));
-        defs.entry("anyFunction")
-            .or_insert_with(|| entry_union("functions", functions));
+        for (union, kind, entries) in [
+            ("anyComponent", "components", components),
+            ("anyFunction", "functions", functions),
+        ] {
+            if !entries.is_empty() {
+                defs.entry(union)
+                    .or_insert_with(|| entry_union(kind, entries));
+            }
+        }
         if let Some(theme) = self.document.get("theme") {
             defs.entry("theme").or_insert_with(|| theme.clone());
         }

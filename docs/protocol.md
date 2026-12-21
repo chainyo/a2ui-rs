@@ -49,8 +49,8 @@ Agent calls reject empty function names and names that start with `@`.
 Use `a2ui_rs::schema::common_types_schema` and `a2ui_rs::schema::agent_to_renderer_schema` to build the v1.0 JSON Schemas.
 Both functions return JSON Schema Draft 2020-12 documents.
 
-Register Common Types and the active catalog to resolve the references in the agent-to-renderer schema.
-Use `common_types.json` and `catalog.json` relative to the schema ID.
+Register `common_types.json` relative to the schema ID.
+The wire schemas check the envelope. The processor checks each component and function against its selected catalog.
 
 ## Validation boundaries
 

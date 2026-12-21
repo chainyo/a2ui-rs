@@ -30,7 +30,7 @@ pub(super) fn execute(upstream: &Path, case: &Case) -> Result<(), TestError> {
     let expected: Value = serde_json::from_slice(&fs::read(upstream.join(file))?)?;
     if actual == expected {
         return if case.action == "agent_to_renderer_schema" {
-            validate_sdk_envelopes(upstream, &actual)
+            validate_sdk_envelopes(&actual)
         } else {
             Ok(())
         };
@@ -55,20 +55,11 @@ pub(super) fn execute(upstream: &Path, case: &Case) -> Result<(), TestError> {
     Err(format!("generated schema envelope differs from {file}").into())
 }
 
-fn validate_sdk_envelopes(upstream: &Path, schema: &Value) -> Result<(), TestError> {
-    let mut catalog: Value =
-        serde_json::from_slice(&fs::read(upstream.join("catalogs/basic/v1/catalog.json"))?)?;
-    catalog
-        .as_object_mut()
-        .ok_or("expected catalog object")?
-        .remove("$id");
+fn validate_sdk_envelopes(schema: &Value) -> Result<(), TestError> {
     let base = "https://a2ui.org/specification/v1_0/";
     let registry = Registry::new()
         .draft(Draft::Draft202012)
-        .extend([
-            (format!("{base}catalog.json"), catalog),
-            (format!("{base}common_types.json"), common_types_schema()),
-        ])?
+        .extend([(format!("{base}common_types.json"), common_types_schema())])?
         .prepare()?;
     let validator = jsonschema::options()
         .with_registry(&registry)

@@ -79,7 +79,8 @@ pub(super) fn supports(suite: &str, case: &Case) -> bool {
             && matches!(
                 case.name.as_str(),
                 "test_add_catalog_resolves_later_create_surface"
-                    | "test_add_catalog_keeps_catalogs_of_earlier_surface"
+                    | "test_add_catalog_propagates_to_earlier_compatible_surface"
+                    | "test_add_catalog_does_not_leak_incompatible_version_to_active_surface"
                     | "test_add_catalog_rejects_held_catalog_id"
             );
     }
@@ -523,29 +524,14 @@ fn execute_catalog_steps(
             .map(serde_json::from_value)
             .transpose()?
             .unwrap_or_default();
-        if let Some(mut messages) = step.get("messages").cloned() {
+        if let Some(messages) = step.get("messages") {
             for path in &paths {
                 processor.add_catalog(Catalog::from_json(read_json(upstream, path)?, common)?)?;
-            }
-            if case.name == "test_add_catalog_keeps_catalogs_of_earlier_surface"
-                && expected.is_some()
-            {
-                let component = messages
-                    .pointer_mut("/0/updateComponents/components/0")
-                    .and_then(Value::as_object_mut)
-                    .ok_or("missing component with a catalog override")?;
-                // Use the v1.0 envelope key for the fixture's catalog override.
-                let catalog = component
-                    .remove("catalogId")
-                    .ok_or("missing fixture catalog override")?;
-                if component.insert("@catalogId".to_owned(), catalog).is_some() {
-                    return Err("fixture has two catalog overrides".into());
-                }
             }
             apply_messages(
                 processor,
                 case,
-                &messages,
+                messages,
                 None,
                 expected,
                 MessageChecks::Transaction,
@@ -554,7 +540,16 @@ fn execute_catalog_steps(
             let [path] = paths.as_slice() else {
                 return Err("expected one catalog registration".into());
             };
-            let catalog = Catalog::from_json(read_json(upstream, path)?, common)?;
+            let result = Catalog::from_json(read_json(upstream, path)?, common);
+            if case.name == "test_add_catalog_does_not_leak_incompatible_version_to_active_surface"
+            {
+                if !matches!(result, Err(CatalogError::InvalidCatalog(reason)) if reason.contains("protocolVersion 1.0"))
+                {
+                    return Err("expected rejection of an incompatible catalog".into());
+                }
+                continue;
+            }
+            let catalog = result?;
             let id = catalog.id().to_owned();
             match (&processor.add_catalog(catalog), expected) {
                 (Err(error @ ValidationError::DuplicateCatalog(duplicate)), Some(expected))

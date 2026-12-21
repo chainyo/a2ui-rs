@@ -293,9 +293,7 @@ fn is_data_model_suite(suite: &str) -> bool {
 const SURFACE_SUITE: &str = "core/message_processor_v1_0.yaml";
 
 fn verifies_fixture_discrepancy(suite: &str, case: &Case) -> bool {
-    rpc::activation_fixture(suite, case)
-        || rpc::nested_activation_fixture(suite, case)
-        || routing::non_json_argument_fixture(suite, case)
+    routing::non_json_argument_fixture(suite, case)
 }
 
 fn pending_after_execution(suite: &str, case: &Case) -> Option<&'static str> {

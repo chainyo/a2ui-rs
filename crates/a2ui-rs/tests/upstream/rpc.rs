@@ -6,8 +6,7 @@ use std::time::{Duration, Instant};
 
 use a2ui_rs::catalog::{Catalog, CatalogError};
 use a2ui_rs::protocol::{CallAgentFunction, RendererToAgentMessage};
-use a2ui_rs::resolution::{DataScope, LocalFunctions};
-use a2ui_rs::routing::{EvaluationState, RoutingSession};
+use a2ui_rs::resolution::LocalFunctions;
 use a2ui_rs::rpc::{CallOptions, PendingCall, ReceiveError, RpcError, RpcHandler};
 use a2ui_rs::validation::ValidationError;
 use serde_json::{Value, json};
@@ -37,6 +36,9 @@ pub(super) fn supports(suite: &str, case: &Case) -> bool {
             case.name.as_str(),
             "test_rpc_call_renderer_function_success"
                 | "test_rpc_call_renderer_function_unauthorized_caller"
+                | "test_rpc_call_renderer_function_requires_user_activation"
+                | "test_rpc_call_renderer_function_nested_user_activation_rejected"
+                | "test_rpc_call_renderer_function_nested_template_user_activation_rejected"
                 | "test_rpc_call_agent_function_dispatch"
                 | "test_rpc_call_renderer_function_execution_exception"
                 | "test_rpc_call_renderer_function_agent_only_boundary"
@@ -66,36 +68,6 @@ pub(super) fn supports(suite: &str, case: &Case) -> bool {
                 | "test_rpc_call_renderer_function_nested_agent_only_allowed"
                 | "test_rpc_call_renderer_function_nested_template_mixed_error_prioritizes_boundary"
         )
-        || activation_fixture(suite, case)
-        || nested_activation_fixture(suite, case)
-}
-
-pub(super) fn nested_activation_fixture(suite: &str, case: &Case) -> bool {
-    suite == "core/rpc_functions.yaml"
-        && case
-            .catalog
-            .as_ref()
-            .is_some_and(|catalog| catalog["protocolVersion"] == "1.0")
-        && matches!(
-            case.name.as_str(),
-            "test_rpc_call_renderer_function_nested_user_activation_denied"
-                | "test_rpc_call_renderer_function_nested_template_user_activation_denied"
-                | "test_rpc_call_renderer_function_nested_template_user_activation_allowed"
-        )
-}
-
-pub(super) fn activation_fixture(suite: &str, case: &Case) -> bool {
-    suite == "core/rpc_functions.yaml"
-        && case.action == "handle_rpc"
-        && case
-            .catalog
-            .as_ref()
-            .is_some_and(|catalog| catalog["protocolVersion"] == "1.0")
-        && matches!(
-            case.name.as_str(),
-            "test_rpc_call_renderer_function_requires_user_activation"
-                | "test_rpc_call_renderer_function_user_activation_denied"
-        )
 }
 
 pub(super) fn execute(upstream: &Path, case: &Case) -> Result<(), TestError> {
@@ -105,9 +77,6 @@ pub(super) fn execute(upstream: &Path, case: &Case) -> Result<(), TestError> {
     let args = case.args.as_ref().ok_or("missing RPC fixture arguments")?;
     let common = read_json(upstream, "specification/v1_0/json/common_types.json")?;
     let basic = read_json(upstream, "catalogs/basic/v1/catalog.json")?;
-    if activation_fixture("core/rpc_functions.yaml", case) {
-        return execute_activation(upstream, case, args, &common);
-    }
     if case.name == "test_rpc_call_renderer_function_protocol_version_mismatch" {
         return execute_incompatible_catalog(case, args, &common);
     }
@@ -212,135 +181,6 @@ fn read_json(upstream: &Path, file: &str) -> Result<Value, TestError> {
     Ok(serde_json::from_slice(&fs::read(upstream.join(file))?)?)
 }
 
-fn execute_activation(
-    upstream: &Path,
-    case: &Case,
-    args: &Value,
-    common: &Value,
-) -> Result<(), TestError> {
-    let activated = args["userActivationPresent"]
-        .as_bool()
-        .ok_or("missing activation flag")?;
-    let input = &args["message"];
-    let call = &input["callRendererFunction"]["callFunction"];
-    let id = call["catalogId"]
-        .as_str()
-        .ok_or("missing activation catalog ID")?;
-    let name = call["@call"]
-        .as_str()
-        .ok_or("missing activation function")?;
-    let meta = &args["functionMetadata"][name];
-    let mut document = json!({
-        "protocolVersion": "1.0", "catalogId": id,
-        "functions": { (name): {
-            "type": "object", "returnType": "object",
-            "properties": {
-                "@call": {"const": name},
-                "args": {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}
-            },
-            "required": ["@call", "args"],
-            "requiresUserActivation": meta["requiresUserActivation"],
-            "allowedCallers": meta["allowedCallers"],
-        }},
-    });
-    assert_activation_schema(upstream, &document["functions"][name])?;
-    if !matches!(
-        Catalog::from_json(document.clone(), common),
-        Err(CatalogError::InvalidCatalog(message)) if message.contains("Invalid requiresUserActivation")
-    ) {
-        return Err("expected rejection of agent-callable activation-gated function".into());
-    }
-    document["functions"][name]["allowedCallers"] = json!("rendererOnly");
-
-    let invoked = Cell::new(0);
-    let expected_url = call["args"]["url"].as_str().ok_or("missing test URL")?;
-    let mut functions = LocalFunctions::default();
-    functions.insert(id, name, |args| {
-        if args["url"] != expected_url {
-            return Err("unexpected activation argument".into());
-        }
-        invoked.set(invoked.get() + 1);
-        Ok(json!({"opened": true}))
-    });
-    let now = Instant::now();
-    let mut handler = RpcHandler::default();
-    handler.add_catalog(Catalog::from_json(document, common)?)?;
-    let response = serde_json::to_value(handler.receive_json(input, now, &functions)?)?;
-    let response = &response["rendererFunctionResponse"];
-    if response["functionCallId"] != input["callRendererFunction"]["functionCallId"]
-        || response["error"]["code"] != "INVALID_FUNCTION_CALL"
-        || !response["error"]["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("rendererOnly"))
-        || invoked.get() != 0
-    {
-        return Err(format!("expected remote activation denial, got {response}").into());
-    }
-
-    create_surface(&mut handler, "activation", id, Value::Null, now, &functions)?;
-    let mut session = RoutingSession::new(handler, functions);
-    let evaluation =
-        session.run_action("activation", DataScope::default(), call.clone(), activated);
-    let update = session.advance(now, None);
-    let expected = &case
-        .expect
-        .as_ref()
-        .ok_or("missing activation expectation")?["response"]["rendererFunctionResponse"];
-    if activated {
-        if invoked.get() != 1
-            || !update.errors.is_empty()
-            || session.value(evaluation).as_ref() != expected.get("value")
-        {
-            return Err(format!(
-                "expected the user gesture to run once, got {} invocations and {:?}",
-                invoked.get(),
-                session.status(evaluation)
-            )
-            .into());
-        }
-    } else if invoked.get() != 0
-        || expected["error"]["code"] != "INVALID_FUNCTION_CALL"
-        || !matches!(
-            session.status(evaluation),
-            Some(EvaluationState::Failed(error))
-                if error.code == "EXPRESSION_ERROR" && error.message.contains("requires user activation")
-        )
-        || update.errors.len() != 1
-    {
-        return Err("expected the local action to fail without a user gesture".into());
-    }
-    Ok(())
-}
-
-fn assert_activation_schema(upstream: &Path, fixture: &Value) -> Result<(), TestError> {
-    let schema = read_json(upstream, "specification/v1_0/json/catalog_definition.json")?;
-    let validator = jsonschema::validator_for(&json!({
-        "$schema": schema["$schema"],
-        "$defs": {
-            "FunctionDefinition": schema["$defs"]["FunctionDefinition"],
-            "FunctionCallValidationSchema": schema["$defs"]["FunctionCallValidationSchema"],
-        },
-        "$ref": "#/$defs/FunctionDefinition",
-    }))?;
-    if fixture["requiresUserActivation"] != true
-        || fixture["allowedCallers"] != "rendererOrAgent"
-        || validator.is_valid(fixture)
-    {
-        return Err("expected the pinned schema to reject the fixture's activation policy".into());
-    }
-    let mut control = fixture.clone();
-    control["requiresUserActivation"] = json!(false);
-    validator
-        .validate(&control)
-        .map_err(|error| format!("expected an ungated agent-callable function: {error}"))?;
-    control["requiresUserActivation"] = json!(true);
-    control["allowedCallers"] = json!("rendererOnly");
-    validator
-        .validate(&control)
-        .map_err(|error| format!("expected an activation-gated renderer function: {error}"))?;
-    Ok(())
-}
-
 fn execute_incompatible_catalog(
     case: &Case,
     args: &Value,
@@ -392,8 +232,6 @@ fn execute_inbound(
     };
     basic["catalogId"] = Value::from("basic");
     let mut catalogs = BTreeMap::from([("basic", basic)]);
-    let activation = nested_activation_fixture("core/rpc_functions.yaml", case);
-    let mut gated_function = None;
     let forbidden_invocations = Cell::new(0);
     let mut functions = LocalFunctions::default();
     for (name, meta) in args["functionMetadata"].as_object().into_iter().flatten() {
@@ -423,27 +261,14 @@ fn execute_inbound(
         {
             branches.push(json!({"$ref": format!("#/functions/{name}")}));
         }
-        if activation && schema["requiresUserActivation"] == true {
-            gated_function = Some((id, name));
-        }
         catalog["functions"][name] = schema;
-        register_inbound_mock(&mut functions, id, name, activation, &forbidden_invocations);
-    }
-    if activation {
-        let (id, name) = gated_function.ok_or("missing nested activation function")?;
-        let document = catalogs
-            .get_mut(id)
-            .ok_or("missing nested activation catalog")?;
-        let schema = &document["functions"][name];
-        if schema["allowedCallers"] != "rendererOrAgent"
-            || !matches!(
-                Catalog::from_json(document.clone(), common),
-                Err(CatalogError::InvalidCatalog(message)) if message.contains("Invalid requiresUserActivation")
-            )
-        {
-            return Err("expected catalog rejection for nested agent-callable activation".into());
-        }
-        document["functions"][name]["allowedCallers"] = json!("rendererOnly");
+        register_inbound_mock(
+            &mut functions,
+            id,
+            name,
+            meta["requiresUserActivation"] == true,
+            &forbidden_invocations,
+        );
     }
     if catalog_id != "basic" {
         catalogs.entry(catalog_id).or_insert_with(
@@ -465,7 +290,7 @@ fn execute_inbound(
         )?;
     }
     let outcome = handler.receive_json(&input, now, &functions);
-    assert_inbound_outcome(case, &input, gated_function.map(|(_, name)| name), outcome)?;
+    assert_inbound_outcome(case, outcome)?;
     if forbidden_invocations.get() != 0 {
         return Err("inbound request invoked a forbidden function".into());
     }
@@ -510,47 +335,30 @@ fn register_inbound_mock<'a>(
 
 fn assert_inbound_outcome(
     case: &Case,
-    input: &Value,
-    gated_function: Option<&str>,
     outcome: Result<Option<RendererToAgentMessage>, ReceiveError>,
 ) -> Result<(), TestError> {
     let expect = case
         .expect
         .as_ref()
         .ok_or("missing inbound RPC expectation")?;
-    if let Some(name) = gated_function {
-        let actual = serde_json::to_value(outcome?)?;
-        let expected = json!({
-            "version": "1.0",
-            "rendererFunctionResponse": {
-                "functionCallId": input["callRendererFunction"]["functionCallId"],
-                "error": {
-                    "code": "INVALID_FUNCTION_CALL",
-                    "message": format!("Function '{name}' cannot be called by agent (allowedCallers is rendererOnly)."),
-                },
-            },
-        });
-        assert_response(&expected, &actual)?;
-    } else {
-        match outcome {
-            Ok(response) if expect.get("response").is_some() => {
-                assert_response(&expect["response"], &serde_json::to_value(response)?)?;
-            }
-            Err(error @ ReceiveError::Envelope { .. }) if expect.get("error").is_some() => {
-                let outbound = error.renderer_error().ok_or("missing correlated error")?;
-                let outbound = serde_json::to_value(outbound)?;
-                assert_error(&expect["error"], &outbound["error"])?;
-                if let Some(expect) = &case.expect_error {
-                    if expect["category"] != "ValidationError"
-                        || expect["functionCallId"] != outbound["error"]["functionCallId"]
-                    {
-                        return Err(format!("unexpected envelope error {error}").into());
-                    }
-                    assert_response(&expect["rendererError"], &outbound)?;
-                }
-            }
-            actual => return Err(format!("unexpected inbound outcome {actual:?}").into()),
+    match outcome {
+        Ok(response) if expect.get("response").is_some() => {
+            assert_response(&expect["response"], &serde_json::to_value(response)?)?;
         }
+        Err(error @ ReceiveError::Envelope { .. }) if expect.get("error").is_some() => {
+            let outbound = error.renderer_error().ok_or("missing correlated error")?;
+            let outbound = serde_json::to_value(outbound)?;
+            assert_error(&expect["error"], &outbound["error"])?;
+            if let Some(expect) = &case.expect_error {
+                if expect["category"] != "ValidationError"
+                    || expect["functionCallId"] != outbound["error"]["functionCallId"]
+                {
+                    return Err(format!("unexpected envelope error {error}").into());
+                }
+                assert_response(&expect["rendererError"], &outbound)?;
+            }
+        }
+        actual => return Err(format!("unexpected inbound outcome {actual:?}").into()),
     }
     Ok(())
 }

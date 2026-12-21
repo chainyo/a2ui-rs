@@ -206,7 +206,7 @@ fn select_function(
     call: &Value,
     expected: &str,
 ) -> Result<(), TestError> {
-    let name = text(&call["call"])?;
+    let name = text(&call["@call"])?;
     let mut functions = LocalFunctions::default();
     for (&id, document) in &mut documents {
         document["functions"][name] = json!({"type": "object", "properties": {

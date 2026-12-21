@@ -236,10 +236,7 @@ impl<'a> Parser<'a> {
             if !is_identifier(argument) || !self.consume(":") {
                 return Err(ParseError::ArgumentName);
             }
-            let mut value = self.expression(depth + 1)?.into_value();
-            if value.is_null() {
-                value = Value::String(String::new());
-            }
+            let value = self.expression(depth + 1)?.into_value();
             if args.insert(argument.to_owned(), value).is_some() {
                 return Err(ParseError::DuplicateArgument);
             }

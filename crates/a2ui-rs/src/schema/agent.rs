@@ -5,11 +5,11 @@ use crate::protocol::{
     JsonObject, Metadata, RendererFunctionCall, UpdateComponents, UpdateDataModel,
 };
 
-use super::{described, document, external, kind, local, object, reference, version};
+use super::{described, document, external, kind, local, object, version};
 
 /// Builds the v1.0 agent-to-renderer JSON Schema.
 ///
-/// Register the common types and the active catalog to resolve its references.
+/// Register the common types to resolve the schema references.
 #[must_use]
 pub fn agent_to_renderer_schema() -> Value {
     let operations = [
@@ -52,13 +52,12 @@ pub fn agent_to_renderer_schema() -> Value {
     let component = described(
         json!({"allOf": [
             external("ComponentCommon"),
-            reference("catalog.json#/$defs/anyComponent"),
             {
                 "type": "object",
-                "properties": {"component": {"not": {"const": IMPLICIT_SURFACE_COMPONENT}}}
+                "properties": {"component": {"type":"string","not": {"const": IMPLICIT_SURFACE_COMPONENT}}}, "required":["component"]
             }
-        ], "unevaluatedProperties": false}),
-        "A UI component for the surface, combining baseline envelope properties with the catalog component definition.",
+        ]}),
+        "A UI component for the surface, combining baseline envelope properties with a component definition validated against its resolved catalog (via @catalogId or the surface default catalogId).",
     );
     defs.insert("Component".to_owned(), component);
     defs.insert(
@@ -82,7 +81,7 @@ pub fn agent_to_renderer_schema() -> Value {
 fn create_surface() -> Value {
     model([
         field("surfaceId", |p: &CreateSurface| &p.surface_id).describe(
-            "The unique identifier for the UI surface to be rendered. It must be globally unique for the renderer's lifetime.",
+            "The unique identifier for the UI surface to be rendered. It must be unique among active surfaces on the renderer.",
         ),
         field("catalogId", |p: &CreateSurface| &p.catalog_id).describe(
             "A string that uniquely identifies the default catalog for this surface. It is recommended to prefix this with an internet domain that you own, to avoid conflicts e.g. 'mycompany.com:somecatalog'. Components that do not explicitly specify @catalogId and function calls that do not explicitly specify catalogId will use this surface-level default catalogId.",
@@ -95,22 +94,24 @@ fn create_surface() -> Value {
             "The initial root data model object for the surface.",
         ),
         field("metadata", |p: &CreateSurface| &p.metadata).describe("Optional surface-level metadata."),
-    ], "Signals the renderer to create a new surface and begin rendering it. Creating a surface implicitly instantiates the canonical 'Surface' container component ('common_types.json#/$defs/Surface') with 'child': 'root'. It is an error to try to create a surface with an existing ID without first deleting it; surfaceId MUST be globally unique for the renderer's lifetime. The component tree and initial data model may be provided inline via 'components' and 'dataModel', or sent later in 'updateComponents' and/or 'updateDataModel' messages for the same surfaceId.")
+    ], "Signals the renderer to create a new surface and begin rendering it. Creating a surface implicitly instantiates the canonical 'Surface' container component ('common_types.json#/$defs/Surface') with 'child': 'root'. It is an error to create a surface with a surfaceId that is currently active without first deleting it; a surfaceId may be reused after deleteSurface. The component tree and initial data model may be provided inline via 'components' and 'dataModel', or sent later in 'updateComponents' and/or 'updateDataModel' messages for the same surfaceId.")
 }
 
 fn update_components() -> Value {
-    model([
-        field("surfaceId", |p: &UpdateComponents| &p.surface_id).describe(
-            "The unique identifier for the UI surface to be updated. It must be globally unique for the renderer's lifetime.",
-        ),
-        field("components", |p: &UpdateComponents| &p.components),
-    ], "Updates a surface with a new set of components. This message can be sent multiple times to update the component tree of an existing surface. One of the components in one of the components lists MUST have an 'id' of 'root' to serve as the root of the component tree. The createSurface message MUST have been previously sent for this surfaceId.")
+    model(
+        [
+            field("surfaceId", |p: &UpdateComponents| &p.surface_id)
+                .describe("The unique identifier for the UI surface to be updated."),
+            field("components", |p: &UpdateComponents| &p.components),
+        ],
+        "Updates a surface with a new set of components. This message can be sent multiple times to update the component tree of an existing surface. One of the components in one of the components lists MUST have an 'id' of 'root' to serve as the root of the component tree. The createSurface message MUST have been previously sent for this surfaceId.",
+    )
 }
 
 fn update_data_model() -> Value {
     model([
         field("surfaceId", |p: &UpdateDataModel| &p.surface_id).describe(
-            "The unique identifier for the UI surface this data model update applies to. It must be globally unique for the renderer's lifetime.",
+            "The unique identifier for the UI surface this data model update applies to.",
         ),
         field("path", |p: &UpdateDataModel| &p.path).describe(
             "An optional path to a location within the data model (e.g., '/user/name'). If omitted, or set to '/', refers to the entire data model.",
@@ -122,9 +123,11 @@ fn update_data_model() -> Value {
 }
 
 fn delete_surface() -> Value {
-    model([field("surfaceId", |p: &DeleteSurface| &p.surface_id).describe(
-        "The unique identifier for the UI surface to be deleted. It must be globally unique for the renderer's lifetime.",
-    )], "Signals the renderer to delete the surface identified by 'surfaceId'. The createSurface message MUST have been previously sent for this surfaceId.")
+    model(
+        [field("surfaceId", |p: &DeleteSurface| &p.surface_id)
+            .describe("The unique identifier for the UI surface to be deleted.")],
+        "Signals the renderer to delete the surface identified by 'surfaceId'. Deleting an unknown or already-deleted surfaceId is a no-op.",
+    )
 }
 
 fn call_renderer_function() -> Value {

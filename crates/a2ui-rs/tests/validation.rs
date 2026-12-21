@@ -90,6 +90,12 @@ fn catalog_preserves_extension_values_and_rejects_invalid_metadata() -> Result<(
     ))?;
     let metadata = json!({"extensions": {"配送": {"priority": 2}}});
     catalog["metadata"] = metadata.clone();
+    catalog["functions"]["legacy"] = json!({
+        "type":"object", "returnType":"void", "deprecated":true, "x-deprecated-reason":"Use save"
+    });
+    let mut invalid = catalog.clone();
+    invalid["functions"]["legacy"]["deprecated"] = json!("true");
+    assert!(Catalog::from_json(invalid, &common).is_err());
     let loaded = Catalog::from_json(catalog.clone(), &common)?;
     assert_eq!(loaded.as_json()["metadata"], metadata);
 
