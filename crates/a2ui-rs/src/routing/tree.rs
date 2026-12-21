@@ -19,7 +19,7 @@ mod action;
 
 pub use action::{ActionDispatchOptions, NodeActionError};
 
-const DEFAULT_NODE_BUDGET: usize = 10_000;
+const DEFAULT_NODE_BUDGET: usize = crate::validation::MAX_EXPANDED_NODES;
 
 const VALIDATION_PROPERTIES: [&str; 3] = ["isValid", "validationErrors", "validationResults"];
 

@@ -21,7 +21,7 @@ const COMMON: &str = "https://a2ui.org/specification/v1_0/common_types.json";
 pub(crate) struct ChildReference<'a> {
     pub(crate) id: &'a str,
     pub(crate) field: String,
-    pointer: Location,
+    pub(crate) pointer: Location,
     pub(crate) collection: Option<&'a str>,
 }
 
@@ -511,20 +511,6 @@ impl Catalog {
 
     pub(crate) fn requires_activation(&self, name: &str) -> bool {
         self.document["functions"][name]["requiresUserActivation"] == true
-    }
-
-    pub(crate) fn child_references<'a>(
-        &'a self,
-        schema: &'a Value,
-        payload: &'a Value,
-    ) -> BTreeMap<&'a str, (String, Location)> {
-        let mut references = BTreeMap::new();
-        for child in self.inspect_payload(schema, payload).children {
-            references
-                .entry(child.id)
-                .or_insert((child.field, child.pointer));
-        }
-        references
     }
 
     pub(crate) fn inspect_payload<'a>(

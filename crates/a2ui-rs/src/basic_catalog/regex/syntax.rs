@@ -1,13 +1,13 @@
 use std::fmt::Write;
 
-use super::Error;
+mod safety;
 
 const WORD_BOUNDARY: &str =
     "(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))";
 const MAX_SCALAR: u32 = 0x10_FFFF;
 const SCALAR_RANGES: [(u32, u32); 2] = [(0, 0xD7FF), (0xE000, MAX_SCALAR)];
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct CharSet(Vec<(u32, u32)>);
 
 impl CharSet {
@@ -154,55 +154,6 @@ impl Node {
     fn has_unbounded(&self) -> bool {
         matches!(self, Self::Repeat { max: None, .. })
             || self.children().iter().any(Self::has_unbounded)
-    }
-
-    pub(super) fn validate(&self) -> Result<(), Error> {
-        if let Self::Repeat { node, max, .. } = self {
-            if max.is_none_or(|max| max > 1) && node.has_unbounded() {
-                return Err(Error::NestedQuantifier);
-            }
-            if max.is_none()
-                && let Self::Alternation(branches) = node.as_ref()
-            {
-                let mut seen = CharSet::default();
-                for branch in branches {
-                    let mut first = CharSet::default();
-                    branch.first(&mut first);
-                    if seen.overlaps(&first) {
-                        return Err(Error::OverlappingAlternation);
-                    }
-                    seen.extend(first);
-                }
-            }
-        }
-        if let Self::Concat(items) = self {
-            for (index, item) in items.iter().enumerate() {
-                let Self::Repeat {
-                    node, max: None, ..
-                } = item
-                else {
-                    continue;
-                };
-                let mut left = CharSet::default();
-                node.consumed(&mut left);
-                for next in &items[index + 1..] {
-                    if let Self::Repeat {
-                        node, max: None, ..
-                    } = next
-                    {
-                        let mut right = CharSet::default();
-                        node.consumed(&mut right);
-                        if left.overlaps(&right) {
-                            return Err(Error::AdjacentOverlap);
-                        }
-                    }
-                    if !next.nullable() {
-                        break;
-                    }
-                }
-            }
-        }
-        self.children().iter().try_for_each(Self::validate)
     }
 
     pub(super) fn translate(&self, output: &mut String) {

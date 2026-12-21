@@ -156,3 +156,31 @@ fn default_processor_streams_incomplete_graphs_and_unknown_elements() -> Result<
     processor.apply(label)?;
     Ok(())
 }
+
+#[test]
+fn repeated_references_count_toward_the_expanded_limit() -> Result<(), Box<dyn Error>> {
+    let mut processor = MessageProcessor::new(ValidationConfig::default());
+    register_catalog(&mut processor)?;
+    processor.apply_json(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"conformance/composition",
+        "components":[{"id":"root","component":"Column","children":vec!["row";100]},
+        {"id":"row","component":"Column","children":vec!["item";98]},
+        {"id":"item","component":"Text","text":"ok"}]}}))?;
+    let before = processor.get("main").cloned();
+    let large = json!([{"id":"row","component":"Column","children":vec!["item";99]}]);
+    assert!(matches!(
+        processor.apply(update(&large)?),
+        Err(ValidationError::ExpandedNodeLimit)
+    ));
+    assert_eq!(processor.get("main"), before.as_ref());
+    let mut streaming = MessageProcessor::default();
+    register_catalog(&mut streaming)?;
+    streaming.apply_json(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"conformance/composition",
+        "components":[{"id":"root","component":"Column","children":vec!["row";100]},
+        {"id":"row","component":"Column","children":vec!["item";99]},
+        {"id":"item","component":"Text","text":"ok"}]}}))?;
+    assert!(matches!(
+        streaming.resolve_components("main", &a2ui_rs::resolution::LocalFunctions::default()),
+        Err(a2ui_rs::resolution::ResolveError::ExpandedNodeLimit)
+    ));
+    Ok(())
+}
