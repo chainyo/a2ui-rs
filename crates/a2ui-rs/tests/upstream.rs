@@ -38,6 +38,9 @@ mod schemas;
 #[path = "upstream/validation.rs"]
 mod validation;
 
+#[path = "upstream/urls.rs"]
+mod urls;
+
 type TestError = Box<dyn Error + Send + Sync>;
 
 #[derive(Deserialize)]
@@ -97,6 +100,8 @@ struct Case {
     parse_error: Option<Value>,
     #[serde(default)]
     steps: Vec<Value>,
+    #[serde(default)]
+    policy: Value,
 }
 
 #[derive(Serialize)]
@@ -307,7 +312,8 @@ fn pending_after_execution(suite: &str, case: &Case) -> Option<&'static str> {
 }
 
 fn supports_case(suite: &str, case: &Case) -> bool {
-    if accessibility::supports(suite, case)
+    if suite == "core/url_security_policy.yaml"
+        || accessibility::supports(suite, case)
         || adapter::supports(suite, case)
         || common_types::supports(suite, case)
         || schemas::supports(suite, case)
@@ -355,7 +361,9 @@ fn supports_direct_surface_case(case: &Case) -> bool {
 }
 
 fn execute_supported_case(upstream: &Path, suite: &str, case: &Case) -> Result<(), TestError> {
-    if accessibility::supports(suite, case) {
+    if suite == "core/url_security_policy.yaml" {
+        urls::execute(upstream, case)
+    } else if accessibility::supports(suite, case) {
         accessibility::execute(upstream, case)
     } else if adapter::supports(suite, case) {
         adapter::execute(upstream, case)

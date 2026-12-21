@@ -12,6 +12,7 @@ use thiserror::Error;
 use crate::protocol::{Component, FunctionCall, JsonObject, Metadata};
 
 mod document;
+mod urls;
 
 pub use document::{CatalogDerivation, CatalogEntry};
 
@@ -44,6 +45,7 @@ type PayloadCandidate<'a> = (&'a Value, &'a Value, bool, String, Location);
 
 #[derive(Default)]
 pub(crate) struct CatalogRegistry {
+    pub(crate) urls: crate::url_policy::UrlPolicy,
     entries: BTreeMap<String, (usize, Catalog)>,
 }
 
@@ -72,6 +74,7 @@ impl CatalogRegistry {
 
 /// An immutable catalog with compiled component and function schemas.
 pub struct Catalog {
+    has_urls: bool,
     id: String,
     document: Value,
     common_types: Value,
@@ -106,6 +109,7 @@ impl Catalog {
             serde_json::from_value::<Metadata>(metadata.clone())
                 .map_err(|error| invalid(format!("Invalid catalog metadata: {error}")))?;
         }
+        let has_urls = urls::validate(&document)?;
         validate_entries(entries(&document, "components")?, "component")?;
         validate_entries(entries(&document, "functions")?, "function")?;
         for kind in ["$defs", "components", "functions"] {
@@ -119,22 +123,6 @@ impl Catalog {
         if let Some(object) = local.as_object_mut() {
             object.remove("$id");
         }
-        let published_common_types = common_types.clone();
-        let mut common_types = published_common_types.clone();
-        let common_defs = common_types["$defs"]
-            .as_object_mut()
-            .ok_or_else(|| invalid("Common types must contain a $defs object"))?;
-        // The processor resolves each call against its own catalog.
-        common_defs.insert("FunctionCall".to_owned(), json!({"oneOf": [
-            {
-                "type": "object",
-                "properties": {"@call": {"type": "string", "not": {"const": "@index"}}, "args": {"type": "object"}, "catalogId": {"type": "string"}},
-                "required": ["@call"],
-                "additionalProperties": false
-            },
-            {"$ref": "#/$defs/IndexSystemFunction"}
-        ]}));
-
         if let Some(entries) = local.get_mut("components").and_then(Value::as_object_mut) {
             for schema in entries.values_mut() {
                 if let Some(schema) = schema.as_object_mut()
@@ -165,9 +153,10 @@ impl Catalog {
         let components = compile_entries(&registry, "components", "ComponentCommon", components)?;
         let functions = compile_entries(&registry, "functions", "FunctionCommon", functions)?;
         Ok(Self {
+            has_urls,
             id,
             document,
-            common_types: published_common_types,
+            common_types: common_types.clone(),
             components,
             functions,
         })

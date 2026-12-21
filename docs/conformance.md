@@ -25,6 +25,9 @@ The formatting cases check date patterns, timestamp offsets, currencies, and plu
 They also check catalog selection in templates and how validation results control digit grouping.
 The mounted formatting test checks the effects of locale, time zone, and surface data changes.
 The `openUrl` cases check user activation, host callback calls, and the absence of agent action events.
+The URL cases check policy configuration, catalog annotations, redaction, and rewrites.
+They compare mounted properties and snapshots after data changes.
+They also check local warnings, activation, host calls, and blocked navigation.
 The accessibility cases compare resolved attributes on mounted nodes.
 The report keeps these cases pending until an adapter verifies the platform and axe-core assertions.
 The pointer and deletion suites apply message payloads to one data model and compare the final JSON.
