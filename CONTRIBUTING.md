@@ -80,7 +80,9 @@ mise run package-smoke
 ```
 
 The check compares the README and license in the crate archive with the repository copies.
-It builds a consumer from the extracted archive with the default features and with `basic-catalog`.
+It runs the quick start and URL policy examples with the default features.
+The URL policy example uses the Basic Catalog from the upstream submodule.
+The check also builds a consumer with `basic-catalog`.
 The consumer builds use the cached dependencies from the release tests.
 
 The archive omits integration tests that use fixtures from the repository.

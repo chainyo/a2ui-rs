@@ -36,20 +36,28 @@ a2ui-rs = { path = "../$package_name" }
 EOF_MANIFEST
 cp "$package/Cargo.lock" "$consumer/Cargo.lock"
 
-awk '
-  /^## Quick start$/ { quick_start = 1; next }
-  /^## / && quick_start { exit }
-  quick_start && /^```rust$/ { rust = 1; next }
-  rust && /^```$/ { exit }
-  rust { print }
-' "$package/README.md" > "$consumer/src/main.rs"
-if [[ ! -s "$consumer/src/main.rs" ]]; then
-  printf '%s\n' 'The packaged README must contain a Rust quick start.' >&2
-  exit 1
-fi
+extract_readme_example() {
+  awk -v heading="## $1" '
+    $0 == heading { section = 1; next }
+    /^## / && section { exit }
+    section && /^```rust$/ { rust = 1; next }
+    rust && /^```$/ { exit }
+    rust { print }
+  ' "$package/README.md" > "$consumer/src/main.rs"
+  if [[ ! -s "$consumer/src/main.rs" ]]; then
+    printf 'Missing Rust example in the packaged README section "%s".\n' "$1" >&2
+    exit 1
+  fi
+}
 
+cp fixtures/upstream/catalogs/basic/v1/catalog.json "$consumer/catalog.json"
 cd "$consumer"
-cargo build --offline
+extract_readme_example 'Quick start'
+cargo run --offline
+
+extract_readme_example 'URL policy'
+printf 'serde_json = "1"\n' >> Cargo.toml
+cargo run --offline
 
 cat > src/main.rs <<'EOF_RUST'
 use a2ui_rs::{basic_catalog::register_validation_functions, resolution::LocalFunctions};
