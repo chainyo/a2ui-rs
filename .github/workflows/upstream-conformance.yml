@@ -2,8 +2,7 @@ name: upstream conformance
 
 on:
   pull_request:
-    paths:
-      - fixtures/upstream
+  merge_group:
 
 permissions:
   contents: read
@@ -13,8 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  conformance:
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+  core-conformance:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -31,5 +29,5 @@ jobs:
           version: 2026.11.6
           install_args: --locked
           cache_key_prefix: mise-${{ hashFiles('rust-toolchain.toml') }}
-      - name: Test the proposed upstream pin
+      - name: Test the workspace and require Core conformance
         run: mise run test-release
