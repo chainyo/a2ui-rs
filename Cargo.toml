@@ -21,7 +21,7 @@ icu_plurals = "2.4"
 icu_provider = "2.4"
 icu_properties = { version = "2.4", default-features = false, features = ["compiled_data"] }
 jiff = { version = "1.0.3", default-features = false, features = ["std", "tzdb-bundle-always"] }
-jsonschema = { version = "0.65.0", default-features = false, features = ["idna"] }
+jsonschema = { version = "0.66.1", default-features = false, features = ["idna"] }
 percent-encoding = "2.3.2"
 ryu-js = { version = "1.0.4", default-features = false }
 serde = { version = "1.0.228", features = ["derive"] }
