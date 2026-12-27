@@ -22,7 +22,6 @@ wildcards = "deny"
 highlight = "all"
 skip = [
   { crate = "syn@2.0.119", reason = "strum_macros uses syn 2. Other SDK dependencies use syn 3." },
-  { crate = "fancy-regex@0.20.2", reason = "jsonschema 0.64 requires fancy-regex 0.20. Remove this exception when jsonschema supports fancy-regex 0.21." },
 ]
 
 [sources]
