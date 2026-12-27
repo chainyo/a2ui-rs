@@ -306,7 +306,7 @@ fn session() -> Result<(RoutingSession<'static>, Instant), Box<dyn Error>> {
     let common: Value = serde_json::from_slice(&fs::read(
         upstream.join("specification/v1_0/json/common_types.json"),
     )?)?;
-    catalog["functions"]["dropLastShipment"] = json!({"returnType": "boolean"});
+    catalog["functions"]["dropLastShipment"] = json!({"type":"object","required":["@call"],"properties":{"@call":{"const":"dropLastShipment"}},"returnType": "boolean"});
     catalog["$defs"]["anyFunction"]["oneOf"]
         .as_array_mut()
         .ok_or("missing Basic Catalog function union")?

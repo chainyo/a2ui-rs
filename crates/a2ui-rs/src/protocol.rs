@@ -462,7 +462,11 @@ pub struct Action {
     pub surface_id: String,
     /// The originating component.
     pub source_component_id: String,
-    /// The timestamp string. Date-time format validation is not performed here.
+    /// The event time in RFC 3339 format.
+    #[serde(
+        serialize_with = "serialize_time",
+        deserialize_with = "deserialize_time"
+    )]
     pub timestamp: String,
     /// Resolved application context.
     pub context: JsonObject,
@@ -487,6 +491,35 @@ pub struct Action {
         deserialize_with = "optional"
     )]
     pub catalog_id: Option<String>,
+}
+
+pub(crate) fn valid_time(value: &str) -> bool {
+    static VALIDATOR: std::sync::LazyLock<Option<jsonschema::Validator>> =
+        std::sync::LazyLock::new(|| {
+            jsonschema::draft202012::options()
+                .should_validate_formats(true)
+                .offline()
+                .build(&serde_json::json!({"type":"string","format":"date-time"}))
+                .ok()
+        });
+    VALIDATOR
+        .as_ref()
+        .is_some_and(|schema| schema.is_valid(&Value::String(value.to_owned())))
+}
+
+fn serialize_time<S: Serializer>(value: &str, serializer: S) -> Result<S::Ok, S::Error> {
+    if !valid_time(value) {
+        return Err(S::Error::custom("Invalid action timestamp"));
+    }
+    serializer.serialize_str(value)
+}
+
+fn deserialize_time<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let time = String::deserialize(deserializer)?;
+    if !valid_time(&time) {
+        return Err(D::Error::custom("Invalid action timestamp"));
+    }
+    Ok(time)
 }
 
 /// A validation error code with required surface and field location.
@@ -688,6 +721,59 @@ pub enum ProtocolError {
     InvalidExtensionKey(String),
 }
 
+/// A validated v1.0 catalog in a capabilities message.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Value")]
+pub struct InlineCatalog(Value);
+
+impl InlineCatalog {
+    /// Returns the validated catalog document.
+    #[must_use]
+    pub fn as_json(&self) -> &Value {
+        &self.0
+    }
+}
+
+impl TryFrom<&crate::catalog::Catalog> for InlineCatalog {
+    type Error = crate::catalog::CatalogError;
+    fn try_from(catalog: &crate::catalog::Catalog) -> Result<Self, Self::Error> {
+        catalog.validate_document()?;
+        Ok(Self(catalog.as_json().clone()))
+    }
+}
+
+impl TryFrom<Value> for InlineCatalog {
+    type Error = crate::catalog::CatalogError;
+    fn try_from(document: Value) -> Result<Self, Self::Error> {
+        crate::catalog::Catalog::from_document(document.clone())?;
+        Ok(Self(document))
+    }
+}
+
+/// Catalog capabilities that an agent advertises.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentCapabilities {
+    /// The v1.0 capabilities.
+    #[serde(rename = "1.0")]
+    pub v1_0: AgentCapabilitiesV1,
+}
+
+/// Catalog support for v1.0.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentCapabilitiesV1 {
+    /// The catalog IDs that the agent supports.
+    #[serde(
+        default,
+        deserialize_with = "optional",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub supported_catalog_ids: Option<Vec<String>>,
+    /// The agent can accept inline catalog definitions.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub accepts_inline_catalogs: bool,
+}
+
 /// Renderer capabilities for the supported protocol version.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RendererCapabilities {
@@ -703,8 +789,12 @@ pub struct RendererCapabilitiesV1 {
     /// Catalog IDs in registration order.
     pub supported_catalog_ids: Vec<String>,
     /// Catalog definitions to send when the agent accepts them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub inline_catalogs: Option<Vec<Value>>,
+    #[serde(
+        default,
+        deserialize_with = "optional",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub inline_catalogs: Option<Vec<InlineCatalog>>,
 }
 
 /// Data for active surfaces that request data model reporting.

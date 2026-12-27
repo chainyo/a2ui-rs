@@ -11,6 +11,8 @@ use thiserror::Error;
 
 use crate::protocol::{Component, FunctionCall, JsonObject, Metadata};
 
+mod contract;
+pub use contract::{AllowedCallers, FunctionDefinition, ReturnType};
 mod document;
 mod urls;
 
@@ -37,8 +39,20 @@ pub(crate) enum PropertyKind {
 
 #[derive(Default)]
 pub(crate) struct PayloadShape<'a> {
+    pub(crate) actions: BTreeSet<String>,
+    pub(crate) bindings: BTreeMap<String, String>,
     pub(crate) children: Vec<ChildReference<'a>>,
     pub(crate) properties: BTreeMap<*const Value, PropertyKind>,
+}
+
+impl PayloadShape<'_> {
+    fn record_binding(&mut self, data: &Value, location: &Location) {
+        if data.as_object().is_some_and(|object| object.len() == 1)
+            && let Some(path) = data["@path"].as_str()
+        {
+            self.bindings.insert(location.to_string(), path.to_owned());
+        }
+    }
 }
 
 type PayloadCandidate<'a> = (&'a Value, &'a Value, bool, String, Location);
@@ -74,6 +88,7 @@ impl CatalogRegistry {
 
 /// An immutable catalog with compiled component and function schemas.
 pub struct Catalog {
+    strict: bool,
     has_urls: bool,
     id: String,
     document: Value,
@@ -100,13 +115,32 @@ impl Catalog {
     ///
     /// # Errors
     /// Returns an error if the document has an invalid ID, version, name, schema, or metadata.
-    pub fn from_json(mut document: Value, common_types: &Value) -> Result<Self, CatalogError> {
+    pub fn from_json(document: Value, common_types: &Value) -> Result<Self, CatalogError> {
+        Self::compile(document, common_types, true)
+    }
+
+    /// Compiles local schemas that can omit the catalog wire declarations.
+    ///
+    /// Use this for trusted component and function fragments. Use
+    /// [`Self::from_document`] for catalogs from a transport.
+    ///
+    /// # Errors
+    /// Returns an error for invalid identifiers, references, metadata, or schemas.
+    pub fn from_schemas(document: Value, common_types: &Value) -> Result<Self, CatalogError> {
+        Self::compile(document, common_types, false)
+    }
+
+    fn compile(
+        mut document: Value,
+        common_types: &Value,
+        strict: bool,
+    ) -> Result<Self, CatalogError> {
         let id = document["catalogId"]
             .as_str()
             .filter(|id| !id.is_empty())
             .ok_or_else(|| invalid("catalog_id must be provided or exist in catalog schema"))?
             .to_owned();
-        if document["protocolVersion"].as_str() != Some("1.0") {
+        if !contract::compatible(&document["protocolVersion"]) {
             return Err(invalid("Catalog must declare protocolVersion 1.0"));
         }
         if !common_types["$defs"].is_object() {
@@ -123,8 +157,12 @@ impl Catalog {
         let has_urls = urls::validate(&document)?;
         validate_entries(entries(&document, "components")?, "component")?;
         validate_entries(entries(&document, "functions")?, "function")?;
-        for kind in ["$defs", "components", "functions"] {
-            check_schema_refs(entries(&document, kind)?)?;
+        if strict {
+            contract::validate(&document)?;
+        } else {
+            for kind in ["$defs", "components", "functions"] {
+                check_schema_refs(entries(&document, kind)?)?;
+            }
         }
         document::filter_union(&mut document, "components", "anyComponent")?;
         document::filter_union(&mut document, "functions", "anyFunction")?;
@@ -164,6 +202,7 @@ impl Catalog {
         let components = compile_entries(&registry, "components", "ComponentCommon", components)?;
         let functions = compile_entries(&registry, "functions", "FunctionCommon", functions)?;
         Ok(Self {
+            strict,
             has_urls,
             id,
             document,
@@ -171,6 +210,16 @@ impl Catalog {
             components,
             functions,
         })
+    }
+
+    pub(crate) fn validate_document(&self) -> Result<(), CatalogError> {
+        contract::validate(self.as_json())
+    }
+
+    /// Returns the declared interface for a function with a complete definition.
+    #[must_use]
+    pub fn function_definition(&self, name: &str) -> Option<FunctionDefinition> {
+        serde_json::from_value(self.function_schema(name).clone()).ok()
     }
 
     /// Returns the catalog ID.
@@ -529,6 +578,19 @@ impl Catalog {
             if let Some(reference) = schema["$ref"].as_str() {
                 let (pointer, common) =
                     common_ref(reference).map_or((reference, common), |pointer| (pointer, true));
+                if common
+                    && matches!(
+                        pointer,
+                        "#/$defs/DynamicString"
+                            | "#/$defs/DynamicBoolean"
+                            | "#/$defs/DynamicNumber"
+                            | "#/$defs/DynamicStringList"
+                            | "#/$defs/DynamicValue"
+                            | "#/$defs/DataBinding"
+                    )
+                {
+                    shape.record_binding(data, &location);
+                }
                 let kind = match (common, pointer) {
                     (true, "#/$defs/Action") => {
                         if data.as_object().is_some_and(|object| {
@@ -538,6 +600,7 @@ impl Catalog {
                                     .or_else(|| object.get("functionCall"))
                                     .is_some_and(Value::is_object)
                         }) {
+                            shape.actions.insert(location.to_string());
                             shape
                                 .properties
                                 .insert(std::ptr::from_ref(data), PropertyKind::Action);
@@ -586,6 +649,7 @@ impl Catalog {
                 }
             }
             if let Some(kind) = inline_dynamic_kind(schema, common) {
+                shape.record_binding(data, &location);
                 shape
                     .properties
                     .entry(std::ptr::from_ref(data))

@@ -356,6 +356,7 @@ impl<'a, 'f> Resolver<'a, 'f> {
         &self,
         surface: &Surface,
         surface_id: &str,
+        root_id: &str,
     ) -> Result<Option<ResolvedComponent>, ResolveError> {
         let components = surface
             .components()
@@ -364,7 +365,7 @@ impl<'a, 'f> Resolver<'a, 'f> {
             .collect::<BTreeMap<_, _>>();
         let mut remaining = crate::validation::MAX_EXPANDED_NODES;
         components
-            .get("root")
+            .get(root_id)
             .map(|root| {
                 self.component(
                     &components,

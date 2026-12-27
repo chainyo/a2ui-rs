@@ -251,7 +251,8 @@ fn effects_session() -> Result<(RoutingSession<'static>, Instant, Value), Box<dy
             .ok_or("missing Basic Catalog function union")?
             .push(json!({"$ref": format!("#/functions/{name}")}));
         catalog["functions"][name] = json!({
-            "returnType": "boolean", "properties": {"args": {"type": "object"}}
+            "type":"object", "returnType": "boolean", "required":["@call"],
+            "properties": {"@call":{"const":name}, "args": {"type": "object"}}
         });
     }
     functions.insert_action(catalog_id, "recordAttempt", |args, context| {

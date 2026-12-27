@@ -1,14 +1,64 @@
 //! Data model storage and A2UI JSON Pointer operations.
 
 use serde_json::{Map, Value};
+use std::sync::{Arc, Mutex, Weak, mpsc};
 use thiserror::Error;
 
 const MAX_ARRAY_INDEX: usize = 10_000;
 
 /// The JSON data for one surface.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct DataModel {
     root: Value,
+    listeners: Arc<Mutex<Vec<Listener>>>,
+}
+
+#[derive(Debug)]
+struct Listener {
+    path: Vec<String>,
+    sender: mpsc::Sender<Option<Value>>,
+    token: Arc<()>,
+}
+
+/// A stream of path values. Drop the subscription to stop updates.
+pub struct DataSubscription {
+    listeners: Weak<Mutex<Vec<Listener>>>,
+    token: Arc<()>,
+    receiver: mpsc::Receiver<Option<Value>>,
+}
+
+impl DataSubscription {
+    /// Returns the receiver. Its first item is the path value at subscription.
+    #[must_use]
+    pub fn values(&self) -> &mpsc::Receiver<Option<Value>> {
+        &self.receiver
+    }
+}
+
+impl Drop for DataSubscription {
+    fn drop(&mut self) {
+        if let Some(listeners) = self.listeners.upgrade() {
+            listeners
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .retain(|item| !Arc::ptr_eq(&item.token, &self.token));
+        }
+    }
+}
+
+impl Clone for DataModel {
+    fn clone(&self) -> Self {
+        Self {
+            root: self.root.clone(),
+            listeners: Arc::default(),
+        }
+    }
+}
+
+impl PartialEq for DataModel {
+    fn eq(&self, other: &Self) -> bool {
+        self.root == other.root
+    }
 }
 
 impl Default for DataModel {
@@ -21,8 +71,65 @@ impl DataModel {
     /// Creates a data model from the initial JSON object.
     #[must_use]
     pub fn new(initial: Map<String, Value>) -> Self {
-        Self {
-            root: Value::Object(initial),
+        let mut model = Self {
+            root: Value::Object(Map::new()),
+            listeners: Arc::default(),
+        };
+        model.apply_initial(initial);
+        model
+    }
+
+    /// Merges initial data into the root object one key at a time.
+    pub fn apply_initial(&mut self, initial: Map<String, Value>) {
+        for (key, value) in initial {
+            if !self.root.is_object() {
+                self.root = Value::Object(Map::new());
+            }
+            if let Some(root) = self.root.as_object_mut() {
+                if value.is_null() {
+                    root.remove(&key);
+                } else {
+                    root.insert(key.clone(), value);
+                }
+            }
+            self.notify(&[key]);
+        }
+    }
+
+    /// Observes writes to a path, its ancestors, and its descendants.
+    ///
+    /// # Errors
+    /// Returns an error if the path is invalid.
+    pub fn subscribe(&self, path: &str) -> Result<DataSubscription, DataError> {
+        let path = parse_pointer(path)?;
+        let (sender, receiver) = mpsc::channel();
+        let token = Arc::new(());
+        let _ = sender.send(self.lookup(&path).cloned());
+        self.listeners
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(Listener {
+                path,
+                sender,
+                token: token.clone(),
+            });
+        Ok(DataSubscription {
+            listeners: Arc::downgrade(&self.listeners),
+            token,
+            receiver,
+        })
+    }
+
+    fn notify(&self, changed: &[String]) {
+        for listener in self
+            .listeners
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+        {
+            if changed.starts_with(&listener.path) || listener.path.starts_with(changed) {
+                let _ = listener.sender.send(self.lookup(&listener.path).cloned());
+            }
         }
     }
 
@@ -42,17 +149,20 @@ impl DataModel {
     /// Returns an error for a relative path, an invalid escape, or a forbidden key.
     pub fn get(&self, path: &str) -> Result<Option<&Value>, DataError> {
         let segments = parse_pointer(path)?;
+        Ok(self.lookup(&segments))
+    }
+
+    fn lookup(&self, segments: &[String]) -> Option<&Value> {
         let mut current = &self.root;
-        for segment in &segments {
+        for segment in segments {
             let next = match current {
                 Value::Object(object) => object.get(segment),
                 Value::Array(array) => array_index(segment).and_then(|index| array.get(index)),
                 _ => None,
             };
-            let Some(value) = next else { return Ok(None) };
-            current = value;
+            current = next?;
         }
-        Ok(Some(current))
+        Some(current)
     }
 
     /// Replaces the value at an absolute A2UI JSON Pointer.
@@ -73,10 +183,14 @@ impl DataModel {
                 value
             };
         } else if value.is_null() {
+            if self.lookup(&segments).is_none() {
+                return Ok(());
+            }
             delete(&mut self.root, &segments);
         } else {
             set_nested(&mut self.root, &segments, value, path)?;
         }
+        self.notify(&segments);
         Ok(())
     }
 }

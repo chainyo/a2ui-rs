@@ -140,7 +140,7 @@ pub(super) fn execute(upstream: &Path, suite: &str, case: &Case) -> Result<(), T
         } else {
             catalog_document(case, document)?
         };
-        processor.add_catalog(Catalog::from_json(document, &common)?)?;
+        processor.add_catalog(Catalog::from_schemas(document, &common)?)?;
     }
 
     if suite == super::SURFACE_SUITE {
@@ -240,7 +240,7 @@ fn register_fixture_catalogs(
                     });
                 }
             }
-            let catalog = Catalog::from_json(document.clone(), common);
+            let catalog = Catalog::from_schemas(document.clone(), common);
             match catalog {
                 Err(CatalogError::InvalidCatalog(message))
                     if suite == super::SURFACE_SUITE
@@ -431,7 +431,7 @@ fn execute_reserved_keys(upstream: &Path, case: &Case, common: &Value) -> Result
         basic
     };
     let mut processor = MessageProcessor::default();
-    processor.add_catalog(Catalog::from_json(catalog, common)?)?;
+    processor.add_catalog(Catalog::from_schemas(catalog, common)?)?;
     let messages = match case.action.as_str() {
         "validate" => case.payload.as_ref(),
         "process_messages" => case.messages.as_ref(),

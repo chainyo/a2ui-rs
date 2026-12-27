@@ -114,7 +114,7 @@ fn reject_version(
     let mut processor = MessageProcessor::default();
     let mut rejected = false;
     for (&id, document) in documents {
-        match Catalog::from_json(document.clone(), common) {
+        match Catalog::from_schemas(document.clone(), common) {
             Err(CatalogError::InvalidCatalog(message))
                 if document["protocolVersion"] != surface_version
                     && message.contains("must declare protocolVersion 1.0") =>
@@ -231,7 +231,7 @@ fn processor(
 ) -> Result<MessageProcessor, TestError> {
     let mut processor = MessageProcessor::new(ValidationConfig::default());
     for document in documents.into_values() {
-        processor.add_catalog(Catalog::from_json(document, common)?)?;
+        processor.add_catalog(Catalog::from_schemas(document, common)?)?;
     }
     create_surface(&mut processor, surface_id, default)?;
     Ok(processor)
@@ -299,7 +299,7 @@ fn resolve_tree(upstream: &Path, case: &Case, common: &Value) -> Result<(), Test
         // The fixture uses a local name for the standard DynamicString schema.
         document["$defs"]["DynamicString"] =
             json!({"$ref": "common_types.json#/$defs/DynamicString"});
-        processor.add_catalog(Catalog::from_json(document, common)?)?;
+        processor.add_catalog(Catalog::from_schemas(document, common)?)?;
     }
     if case.steps.is_empty() {
         return Err("missing catalog resolution steps".into());

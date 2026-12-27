@@ -84,7 +84,7 @@ impl Catalog {
             }
         }
         prune_replaced_defs(&self.document, &mut document)?;
-        Self::from_json(document, &self.common_types)
+        Self::compile(document, &self.common_types, self.strict)
     }
 }
 

@@ -44,24 +44,23 @@ pub type Outbound<'a> = dyn FnMut(RendererToAgentMessage) -> Result<(), String> 
 #[derive(Default)]
 pub struct RpcHandler {
     processor: MessageProcessor,
+}
+
+#[derive(Default)]
+pub(crate) struct RpcState {
     pending: Arc<Mutex<Pending>>,
     used_ids: BTreeSet<String>,
-    disposed: bool,
+    pub(crate) disposed: bool,
 }
 
 impl RpcHandler {
     pub(crate) fn used_call_id(&self, id: &str) -> bool {
-        self.used_ids.contains(id)
+        self.processor.rpc.used_ids.contains(id)
     }
     /// Moves a renderer's message processor into a new RPC session.
     #[must_use]
     pub fn new(processor: MessageProcessor) -> Self {
-        Self {
-            processor,
-            pending: Arc::default(),
-            used_ids: BTreeSet::new(),
-            disposed: false,
-        }
+        Self { processor }
     }
 
     /// Returns the processor for surface queries and local resolution.
@@ -129,37 +128,15 @@ impl RpcHandler {
     ) -> Result<Option<RendererToAgentMessage>, ReceiveError> {
         self.expire(now);
         let AgentToRendererMessage::V1(operation) = message;
+        self.processor.check_operation(&operation)?;
         if let AgentToRenderer::AgentFunctionResponse(response) = operation {
-            self.settle(response);
+            self.processor.rpc.settle(response);
             return Ok(None);
         }
         self.ensure_open()?;
         match operation {
             AgentToRenderer::CallRendererFunction(call) => {
-                let result = self.execute_renderer_call(&call, functions);
-                let response = match result {
-                    Ok(value) => FunctionResponse::Value {
-                        function_call_id: call.function_call_id,
-                        value,
-                    },
-                    Err(error) => FunctionResponse::Error {
-                        function_call_id: call.function_call_id,
-                        error: FunctionError {
-                            code: error.code().to_owned(),
-                            message: error.to_string(),
-                        },
-                    },
-                };
-                Ok(Some(RendererToAgentMessage::V1(
-                    RendererToAgent::RendererFunctionResponse(response),
-                )))
-            }
-            AgentToRenderer::DeleteSurface(delete) => {
-                self.cancel_surface_calls(&delete.surface_id);
-                self.processor.apply(AgentToRendererMessage::V1(
-                    AgentToRenderer::DeleteSurface(delete),
-                ))?;
-                Ok(None)
+                Ok(Some(self.processor.renderer_response(&call, functions)))
             }
             operation => {
                 self.processor
@@ -178,18 +155,117 @@ impl RpcHandler {
     /// Returns an error if the handler cannot validate, register, or send the call.
     pub fn call_agent_function(
         &mut self,
+        request: CallAgentFunction,
+        options: CallOptions,
+        now: Instant,
+        functions: &LocalFunctions<'_>,
+        outbound: Option<&mut Outbound<'_>>,
+    ) -> Result<PendingCall, RpcError> {
+        self.processor
+            .call_agent_function(request, options, now, functions, outbound)
+    }
+
+    pub(crate) fn send_resolved(
+        &mut self,
+        request: CallAgentFunction,
+        timeout: Option<Duration>,
+        now: Instant,
+        outbound: &mut Outbound<'_>,
+    ) -> Result<PendingCall, RpcError> {
+        if self.processor.rpc.disposed {
+            return Err(RpcError::Disposed);
+        }
+        if self
+            .processor
+            .rpc
+            .used_ids
+            .contains(&request.function_call_id)
+        {
+            return Err(RpcError::Duplicate(request.function_call_id));
+        }
+        let deadline = now
+            .checked_add(timeout.unwrap_or(DEFAULT_TIMEOUT))
+            .ok_or_else(|| invalid("Timeout is out of range"))?;
+        if deadline <= now {
+            return Err(RpcError::Timeout);
+        }
+        self.processor.rpc.enqueue(request, deadline, outbound)
+    }
+
+    /// Returns the earliest deadline among pending calls.
+    #[must_use]
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.processor.next_deadline()
+    }
+
+    /// Completes calls that have reached their deadlines.
+    pub fn expire(&mut self, now: Instant) {
+        self.processor.expire(now);
+    }
+
+    /// Cancels a pending call and returns true if the call was pending.
+    pub fn cancel_call(&mut self, id: &str) -> bool {
+        self.processor.rpc.cancel_call(id)
+    }
+
+    /// Cancels the pending calls for this surface.
+    pub fn cancel_surface_calls(&mut self, id: &str) {
+        self.processor.rpc.cancel_surface_calls(id);
+    }
+
+    /// Releases the surfaces and cancels all calls.
+    pub fn dispose(&mut self) {
+        self.processor.dispose();
+    }
+
+    fn ensure_open(&self) -> Result<(), ReceiveError> {
+        if self.processor.rpc.disposed {
+            Err(ReceiveError::Disposed)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl MessageProcessor {
+    /// Returns the next agent call deadline.
+    #[must_use]
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.rpc.next_deadline()
+    }
+
+    /// Marks each call that has reached its deadline as expired.
+    pub fn expire(&mut self, now: Instant) {
+        self.rpc.expire(now);
+    }
+
+    /// Releases the surfaces and closes the processor. Late responses have no effect.
+    pub fn dispose(&mut self) {
+        self.clear_surfaces();
+        self.rpc.dispose();
+    }
+
+    /// Resolves and sends a renderer-initiated call. Returns its completion handle.
+    ///
+    /// The data context is the root of the request's surface.
+    /// The transport must report a delivery failure to the caller.
+    ///
+    /// # Errors
+    /// Returns an error if the handler cannot validate, register, or send the call.
+    pub fn call_agent_function(
+        &mut self,
         mut request: CallAgentFunction,
         options: CallOptions,
         now: Instant,
         functions: &LocalFunctions<'_>,
         outbound: Option<&mut Outbound<'_>>,
     ) -> Result<PendingCall, RpcError> {
-        self.expire(now);
-        if self.disposed {
+        self.rpc.expire(now);
+        if self.rpc.disposed {
             return Err(RpcError::Disposed);
         }
         let outbound = outbound.ok_or(RpcError::NoListener)?;
-        if self.used_ids.contains(&request.function_call_id) {
+        if self.rpc.used_ids.contains(&request.function_call_id) {
             return Err(RpcError::Duplicate(request.function_call_id));
         }
         if request.function_call_id.is_empty() {
@@ -203,7 +279,6 @@ impl RpcHandler {
             return Err(RpcError::Timeout);
         }
         let surface = self
-            .processor
             .get(&request.surface_id)
             .ok_or_else(|| invalid(format!("Unknown surface: {}", request.surface_id)))?;
         let call = &mut request.call_function;
@@ -216,7 +291,7 @@ impl RpcHandler {
             .as_deref()
             .or(surface.catalog_id())
             .ok_or_else(|| invalid("Surface has no default catalogId"))?;
-        let catalogs = self.processor.current_catalogs();
+        let catalogs = self.current_catalogs();
         let catalog = catalogs
             .get(catalog_id)
             .ok_or_else(|| invalid(format!("Catalog not found: {catalog_id}")))?;
@@ -243,31 +318,11 @@ impl RpcHandler {
             call.args = Some(args);
         }
 
-        self.enqueue(request, deadline, outbound)
+        self.rpc.enqueue(request, deadline, outbound)
     }
+}
 
-    pub(crate) fn send_resolved(
-        &mut self,
-        request: CallAgentFunction,
-        timeout: Option<Duration>,
-        now: Instant,
-        outbound: &mut Outbound<'_>,
-    ) -> Result<PendingCall, RpcError> {
-        if self.disposed {
-            return Err(RpcError::Disposed);
-        }
-        if self.used_ids.contains(&request.function_call_id) {
-            return Err(RpcError::Duplicate(request.function_call_id));
-        }
-        let deadline = now
-            .checked_add(timeout.unwrap_or(DEFAULT_TIMEOUT))
-            .ok_or_else(|| invalid("Timeout is out of range"))?;
-        if deadline <= now {
-            return Err(RpcError::Timeout);
-        }
-        self.enqueue(request, deadline, outbound)
-    }
-
+impl RpcState {
     fn enqueue(
         &mut self,
         request: CallAgentFunction,
@@ -299,7 +354,7 @@ impl RpcHandler {
 
     /// Returns the earliest deadline among pending calls.
     #[must_use]
-    pub fn next_deadline(&self) -> Option<Instant> {
+    pub(crate) fn next_deadline(&self) -> Option<Instant> {
         lock(&self.pending)
             .values()
             .map(|entry| entry.deadline)
@@ -307,12 +362,12 @@ impl RpcHandler {
     }
 
     /// Completes pending calls whose deadlines have elapsed.
-    pub fn expire(&mut self, now: Instant) {
+    pub(crate) fn expire(&mut self, now: Instant) {
         self.finish_where(|entry| entry.deadline <= now, || RpcError::Timeout);
     }
 
     /// Cancels one pending call. Returns whether the call was pending.
-    pub fn cancel_call(&mut self, id: &str) -> bool {
+    fn cancel_call(&mut self, id: &str) -> bool {
         let entry = lock(&self.pending).remove(id);
         if let Some(entry) = entry {
             entry.finish(Err(RpcError::Cancelled));
@@ -323,23 +378,15 @@ impl RpcHandler {
     }
 
     /// Cancels all pending calls for this surface.
-    pub fn cancel_surface_calls(&mut self, surface_id: &str) {
+    pub(crate) fn cancel_surface_calls(&mut self, surface_id: &str) {
         self.finish_where(|entry| entry.surface == surface_id, || RpcError::Cancelled);
     }
 
     /// Cancels all pending calls and closes the handler.
-    pub fn dispose(&mut self) {
+    fn dispose(&mut self) {
         self.disposed = true;
         self.used_ids.clear();
         self.finish_where(|_| true, || RpcError::Cancelled);
-    }
-
-    fn ensure_open(&self) -> Result<(), ReceiveError> {
-        if self.disposed {
-            Err(ReceiveError::Disposed)
-        } else {
-            Ok(())
-        }
     }
 
     fn finish_where(&mut self, predicate: impl Fn(&Entry) -> bool, error: impl Fn() -> RpcError) {
@@ -352,7 +399,7 @@ impl RpcHandler {
         }
     }
 
-    fn settle(&mut self, response: FunctionResponse) {
+    pub(crate) fn settle(&mut self, response: FunctionResponse) {
         let (id, outcome) = match response {
             FunctionResponse::Value {
                 function_call_id,
@@ -374,10 +421,33 @@ impl RpcHandler {
             entry.finish(outcome);
         }
     }
+}
+
+impl MessageProcessor {
+    pub(crate) fn renderer_response(
+        &self,
+        call: &CallRendererFunction,
+        functions: &LocalFunctions<'_>,
+    ) -> RendererToAgentMessage {
+        let function_call_id = call.function_call_id.clone();
+        let response = match self.execute_renderer_call(call, functions) {
+            Ok(value) => FunctionResponse::Value {
+                function_call_id,
+                value,
+            },
+            Err(error) => FunctionResponse::Error {
+                function_call_id,
+                error: FunctionError {
+                    code: error.code().to_owned(),
+                    message: error.to_string(),
+                },
+            },
+        };
+        RendererToAgentMessage::V1(RendererToAgent::RendererFunctionResponse(response))
+    }
 
     fn catalog(&self, id: &str) -> Result<&Catalog, RpcError> {
-        self.processor
-            .current_catalogs()
+        self.current_catalogs()
             .get(id)
             .ok_or_else(|| invalid(format!("Catalog not found: {id}")))
     }
@@ -390,12 +460,11 @@ impl RpcHandler {
         let empty = DataModel::default();
         let resolver = if let Some(id) = &request.surface_id {
             let surface = self
-                .processor
                 .get(id)
                 .ok_or_else(|| invalid(format!("Unknown surface: {id}")))?;
-            Resolver::new(surface, self.processor.current_catalogs(), functions)
+            Resolver::new(surface, self.current_catalogs(), functions)
         } else {
-            Resolver::with_context(&empty, None, self.processor.current_catalogs(), functions)
+            Resolver::with_context(&empty, None, self.current_catalogs(), functions)
         };
         let catalog = self.catalog(&request.call_function.catalog_id)?;
         let mut call = FunctionCall {
@@ -443,7 +512,7 @@ impl RpcHandler {
     }
 }
 
-impl Drop for RpcHandler {
+impl Drop for RpcState {
     fn drop(&mut self) {
         self.dispose();
     }
@@ -583,6 +652,9 @@ impl RpcError {
 /// An inbound message could not be applied.
 #[derive(Debug, Error)]
 pub enum ReceiveError {
+    /// A batch failed to decode.
+    #[error(transparent)]
+    Batch(#[from] crate::validation::ProcessError),
     /// The JSON does not match an A2UI v1.0 message.
     #[error("{message}")]
     Envelope {
@@ -610,7 +682,10 @@ impl ReceiveError {
     pub fn renderer_error_for_surface(&self, surface_id: &str) -> Option<RendererToAgentMessage> {
         match self {
             Self::Validation(error) => error.renderer_error(surface_id),
-            Self::Envelope { .. } | Self::MissingDeleteSurfaceId | Self::Disposed => None,
+            Self::Batch(_)
+            | Self::Envelope { .. }
+            | Self::MissingDeleteSurfaceId
+            | Self::Disposed => None,
         }
     }
 

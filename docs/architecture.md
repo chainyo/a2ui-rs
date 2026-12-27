@@ -55,6 +55,9 @@ After a delete, a create message can use the same surface ID.
 
 Use `Catalog::from_document` to load a v1.0 catalog with the common types schema from the SDK.
 Use `Catalog::from_json` if you supply the common types schema.
+Both methods check the catalog structure, references, discriminators, and function interfaces.
+Use `Catalog::from_schemas` only for trusted local schemas that omit wire declarations.
+The processor includes only complete catalog documents in `inlineCatalogs`.
 Both methods use the URL annotations in the catalog document.
 Register each catalog with `MessageProcessor::add_catalog`.
 
@@ -89,6 +92,15 @@ Omitted flags in this configuration default to `false`.
 Use `apply_with_config` to set the rules for one message.
 The next call to `apply` uses the processor's rules.
 
+Use `ValidationConfig::STREAMING` to check a surface that arrives in parts.
+Call `validate_complete` at the end of the stream.
+The processor checks roots and references on each surface that has components.
+It checks reachability for the components added or replaced since the last successful check.
+Use `validate_references` to list missing children without changing the boundary.
+If the host accepts an incomplete stream, call `acknowledge_changes` for that surface.
+The next check still verifies its root and all child references.
+Use `with_limits` to set the validation root, depth limit, and permitted operations.
+
 Use `ValidationError::renderer_error` to build an error envelope for a rejected surface message.
 Supply the surface ID from the rejected message.
 Duplicate surface or component IDs give `INTEGRITY_ERROR`.
@@ -104,6 +116,11 @@ Other data model write errors give `DATA_ERROR`.
 ## JSON message batches and renderer metadata
 
 Use `MessageProcessor::apply_json` for one message, an array, or a `messages` wrapper.
+The processor accepts nested batches and ignores null items.
+Each array adds one level. Each wrapper and its array add two levels.
+The processor checks the depth of each message separately. The limit is 50.
+A wrapper can include other fields. The processor checks their depth and path syntax.
+Only `ValidationConfig::RELAXED` discards the obsolete `createSurface.theme` field.
 Use `apply_json_with_config` to set the validation rules for each message in one batch.
 The next call to `apply_json` uses the processor's rules.
 The processor decodes the full input before it applies any message.
@@ -117,7 +134,11 @@ Use `MessageProcessor::renderer_data_model` to get data from active surfaces wit
 
 ## Data model
 
-Each surface has one `DataModel`. The store uses the object from `createSurface` as its initial data.
+Each surface has one `DataModel`.
+The store applies each initial key before it adds the components.
+Use `DataModel::subscribe` to receive the current value and subsequent changes.
+The receiver gets updates for the path, its ancestors, and its descendants.
+Drop the subscription to stop the updates. A copy of the model has no subscribers.
 If an update omits the path, the store passes `/` to `DataModel::set`.
 
 Use `DataModel::get` to read values at absolute A2UI JSON Pointers.
@@ -170,6 +191,15 @@ The `ISO` format gives the timestamp in UTC with three fractional digits.
 
 ## Bidirectional RPC
 
+Use `RoutingSession::receive_batch` for batches with surface messages, function calls, and responses.
+The session sends each reply to the supplied callback.
+The session generates a version 4 UUID for each outbound call.
+Use `RoutingSession::call` with `HostArgument::Number` to check a number before JSON conversion.
+
+A standalone processor can send a call with `MessageProcessor::call_agent_function`.
+Call `take_responses` to collect the replies to incoming calls.
+Use a routing session for registered host functions.
+
 Create one `RpcHandler` for each transport session.
 Send incoming messages through `RpcHandler::receive` or `RpcHandler::receive_json`.
 Send each returned renderer message on the transport.
@@ -187,7 +217,7 @@ Use `RpcHandler::next_deadline` to schedule a timer. Call `RpcHandler::expire` w
 Use the same monotonic clock for incoming messages and deadlines.
 The default timeout is 30 seconds.
 Surface deletion cancels pending calls for that surface.
-Disposal cancels all pending calls and closes the session.
+Disposal cancels all pending calls, releases the surfaces, and closes the session.
 
 The handler resolves arguments in the named surface. A renderer call without a surface uses an empty data model.
 The handler checks catalog permissions before it calls a renderer function.
@@ -295,6 +325,9 @@ A catalog property named `accessibility` stays in the node's properties.
 
 Use `MountedProperty::is_action` to find action properties.
 Call `dispatch_node_action` with the node ID and property name.
+Use `MountedNode::actions` and `MountedNode::bindings` to find nested properties.
+Pass their JSON Pointers to `dispatch_node_action` or `write_node_property`.
+For example, `/rows/0/tap` selects the action in the first row.
 The session resolves arguments in the node's scope when it runs the action.
 Set the timestamp and optional metadata in `ActionDispatchOptions` for an event.
 Function actions use the function routing path.

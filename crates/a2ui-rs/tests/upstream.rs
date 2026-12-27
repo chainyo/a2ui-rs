@@ -144,7 +144,6 @@ fn audit(root: &Path) -> Result<(), TestError> {
     let exceptions = gate::Exceptions::load()?;
     let mut pending = 0;
     let mut passed = 0;
-    let mut expected_failures = 0;
     let mut failures = Vec::new();
     let mut records = Vec::new();
     let mut out_of_scope = 0;
@@ -181,13 +180,7 @@ fn audit(root: &Path) -> Result<(), TestError> {
             } else if supports_case(&suite_name, &case) {
                 match execute_supported_case(&upstream, &suite_name, &case) {
                     Ok(()) => {
-                        if verifies_fixture_discrepancy(&suite_name, &case) {
-                            expected_failures += 1;
-                            (
-                                "xfailed",
-                                Some("Fixture discrepancy has no approved reason.".to_owned()),
-                            )
-                        } else if let Some(reason) = pending_after_execution(&suite_name, &case) {
+                        if let Some(reason) = pending_after_execution(&suite_name, &case) {
                             pending += 1;
                             ("skipped", Some(reason.to_owned()))
                         } else {
@@ -222,7 +215,7 @@ fn audit(root: &Path) -> Result<(), TestError> {
     }
     write_manifest(root, &records)?;
     println!(
-        "Upstream {revision}: {} Core suites. {passed} passed, {} failed, {expected_failures} expected failures, {pending} pending, {out_of_scope} legacy cases outside scope.",
+        "Upstream {revision}: {} Core suites. {passed} passed, {} failed, {pending} pending, {out_of_scope} legacy cases outside scope.",
         suites.len(),
         failures.len()
     );
@@ -296,10 +289,6 @@ fn is_data_model_suite(suite: &str) -> bool {
 }
 
 const SURFACE_SUITE: &str = "core/message_processor_v1_0.yaml";
-
-fn verifies_fixture_discrepancy(suite: &str, case: &Case) -> bool {
-    routing::non_json_argument_fixture(suite, case)
-}
 
 fn pending_after_execution(suite: &str, case: &Case) -> Option<&'static str> {
     if adapter::supports(suite, case) {

@@ -72,7 +72,7 @@ fn fixture_catalog(upstream: &Path, definition: &str) -> Result<Catalog, TestErr
         upstream.join("specification/v1_0/json/common_types.json"),
     )?)?;
     let schema = format!("common_types.json#/$defs/{definition}");
-    Ok(Catalog::from_json(
+    Ok(Catalog::from_schemas(
         json!({
             "protocolVersion": "1.0",
             "catalogId": "common-type-fixture",

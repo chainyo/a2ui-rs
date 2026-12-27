@@ -115,6 +115,9 @@ impl Tick<'_, '_, '_> {
         let location = Location::default();
         let mut mounted_rule = None;
         let result = match &evaluation.task {
+            Task::InvalidCall { name, .. } => Err(RoutingError::expression(format!(
+                "Non-finite argument for '{name}'"
+            ))),
             Task::Binding(value)
             | Task::Check(value)
             | Task::FunctionAction { call: value, .. } => {
@@ -265,6 +268,12 @@ impl Tick<'_, '_, '_> {
         metadata: Option<&Metadata>,
         progress: &mut EventProgress,
     ) -> EvalResult {
+        if !crate::protocol::valid_time(&event.timestamp) {
+            return Err(RoutingError::new(
+                "INVALID_ACTION",
+                "Invalid action timestamp",
+            ));
+        }
         if event.name.is_empty() {
             return Err(RoutingError::new(
                 "INVALID_ACTION",
@@ -825,8 +834,7 @@ impl Tick<'_, '_, '_> {
             RoutingError::expression(format!("No local implementation for '{}'", call.name))
         })?;
         let id = loop {
-            self.state.next_call += 1;
-            let id = format!("a2ui-route-{}", self.state.next_call);
+            let id = uuid::Uuid::new_v4().to_string();
             if !self.rpc.used_call_id(&id) {
                 break id;
             }

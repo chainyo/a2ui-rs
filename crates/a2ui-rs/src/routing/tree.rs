@@ -62,6 +62,10 @@ pub struct MountedNode {
     pub metadata: Option<Metadata>,
     /// The resolved properties, including child declarations and check results.
     pub properties: BTreeMap<String, MountedProperty>,
+    /// JSON Pointers to catalog actions in the property tree.
+    pub actions: BTreeSet<String>,
+    /// JSON Pointers to writable properties and their absolute data paths.
+    pub bindings: BTreeMap<String, String>,
     /// The mounted children in order.
     pub children: Vec<MountedChild>,
 }
@@ -225,6 +229,7 @@ impl MountedTrees {
                     });
                 let mounted = !entry.published;
                 if mounted
+                    || entry.handles_changed
                     || entry.next_children.is_some()
                     || entry.properties_changed(evaluations, &validation)
                 {
@@ -239,6 +244,7 @@ impl MountedTrees {
                         kind,
                     });
                     entry.publish_properties(evaluations, validation);
+                    entry.handles_changed = false;
                 }
 
                 let metadata = model
@@ -298,6 +304,7 @@ impl RoutingSession<'_> {
 
     /// Writes a value through a mounted node's data binding.
     ///
+    /// Supply a property name or a JSON Pointer such as `/rows/0/name`.
     /// Call `advance` to publish the result.
     ///
     /// # Errors
@@ -320,6 +327,7 @@ impl RoutingSession<'_> {
             .evaluations
             .get(property)
             .and_then(|binding| binding.binding_path.clone())
+            .or_else(|| entry.node.bindings.get(property).cloned())
             .ok_or_else(|| NodeWriteError::ReadOnly(property.to_owned()))?;
         self.write_binding(surface, &DataScope::default(), &path, value)?;
         Ok(())
@@ -400,7 +408,13 @@ impl RoutingSession<'_> {
             remaining,
             over_budget: false,
         };
-        tree.root = reconcile.node("root", &DataScope::default(), None, tree.root, false);
+        tree.root = reconcile.node(
+            processor.root_id(),
+            &DataScope::default(),
+            None,
+            tree.root,
+            false,
+        );
         let Reconcile {
             entries,
             previous,
@@ -439,6 +453,7 @@ struct Entry {
     evaluations: BTreeMap<String, PropertyEvaluation>,
     checks: Option<Vec<EvaluationId>>,
     published: bool,
+    handles_changed: bool,
     next_children: Option<Vec<MountedChild>>,
 }
 
@@ -550,6 +565,8 @@ struct Definition {
     component: String,
     catalog_id: Option<String>,
     properties: BTreeMap<String, PropertyDefinition>,
+    actions: BTreeSet<String>,
+    bindings: BTreeMap<String, String>,
     check_count: Option<usize>,
     children: Vec<ChildDefinition>,
 }
@@ -641,6 +658,8 @@ fn definitions(surface: &Surface, catalogs: &CatalogRegistry) -> BTreeMap<String
                     component: component.component.clone(),
                     catalog_id: catalog_id.map(str::to_owned),
                     properties,
+                    actions: shape.actions,
+                    bindings: shape.bindings,
                     check_count,
                     children,
                 },
@@ -795,6 +814,8 @@ impl Reconcile<'_> {
                 scope: scope.clone(),
                 metadata: None,
                 properties: BTreeMap::new(),
+                actions: BTreeSet::new(),
+                bindings: BTreeMap::new(),
                 children: Vec::new(),
             },
             catalog_id: definition.catalog_id.clone(),
@@ -802,6 +823,7 @@ impl Reconcile<'_> {
             evaluations: BTreeMap::new(),
             checks: None,
             published: false,
+            handles_changed: false,
             next_children: None,
         }
     }
@@ -829,6 +851,16 @@ impl Reconcile<'_> {
     }
 
     fn mount_properties(&mut self, entry: &mut Entry, definition: &Definition) {
+        let bindings = definition
+            .bindings
+            .iter()
+            .map(|(key, path)| (key.clone(), entry.node.scope.resolve_path(path)))
+            .collect();
+        if entry.node.bindings != bindings || entry.node.actions != definition.actions {
+            entry.node.bindings = bindings;
+            entry.node.actions.clone_from(&definition.actions);
+            entry.handles_changed = true;
+        }
         entry.evaluations.retain(|name, property| {
             if definition.properties.contains_key(name) {
                 true
