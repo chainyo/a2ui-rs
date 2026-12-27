@@ -2,6 +2,7 @@ use super::{
     AgentToRendererMessage, MAX_PAYLOAD_DEPTH, ProcessError, ValidationConfig, ValidationError,
     validate_nesting, validate_path,
 };
+use jsonschema::paths::Location;
 use serde_json::Value;
 
 pub(super) fn decode(
@@ -37,8 +38,9 @@ fn extract(
         Value::Object(object) if object.contains_key("messages") => {
             for (key, sibling) in object {
                 if key != "messages" {
-                    validate_path(key, sibling).map_err(rejected)?;
-                    validate_nesting(sibling, depth + 1, ValidationError::PayloadDepth)
+                    let field = Location::new().join(key.as_str());
+                    validate_path(key, sibling, &field).map_err(rejected)?;
+                    validate_nesting(sibling, field, depth + 1, ValidationError::PayloadDepth)
                         .map_err(rejected)?;
                 }
             }
@@ -50,7 +52,13 @@ fn extract(
         }
         _ => {
             // Check the depth before cloning the input for Serde.
-            validate_nesting(value, 0, ValidationError::PayloadDepth).map_err(rejected)?;
+            // Error paths start at the operation body.
+            if let Some(envelope) = value.as_object() {
+                for body in envelope.values() {
+                    validate_nesting(body, Location::new(), 1, ValidationError::PayloadDepth)
+                        .map_err(rejected)?;
+                }
+            }
             let mut input = value.clone();
             if config == Some(ValidationConfig::RELAXED)
                 && let Some(create) = input

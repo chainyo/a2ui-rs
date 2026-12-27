@@ -750,20 +750,17 @@ impl Tick<'_, '_, '_> {
             } else {
                 args
             };
-            let value = action(
-                args,
-                &mut ActionContext::new(context.scope, &mut data, policy),
-            )
-            .map_err(|error| RoutingError::new("EXECUTION_ERROR", error))?;
+            let mut action_context = ActionContext::new(context.scope, &mut data, policy);
+            let value = action(args, &mut action_context)
+                .map_err(|error| RoutingError::new("EXECUTION_ERROR", error))?;
+            let writes = action_context.writes;
             if &data != original {
-                self.rpc
-                    .write_binding(
-                        context.surface,
-                        &DataScope::default(),
-                        "/",
-                        data.root().clone(),
-                    )
-                    .map_err(|error| RoutingError::new("EXECUTION_ERROR", error.to_string()))?;
+                // Commit the validated writes only after the action succeeds.
+                for (path, value) in writes {
+                    self.rpc
+                        .write_binding(context.surface, &DataScope::default(), &path, value)
+                        .map_err(|error| RoutingError::new("EXECUTION_ERROR", error.to_string()))?;
+                }
                 self.state.bump(context.surface);
             }
             return Ok(value);

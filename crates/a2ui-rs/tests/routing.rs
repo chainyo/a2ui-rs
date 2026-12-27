@@ -171,6 +171,17 @@ fn scoped_action_effects_run_once_and_stop_after_an_error() -> Result<(), Box<dy
     let (mut session, now, action) = effects_session()?;
     let scope = DataScope::default().nested("draft");
     let attempts = session.mount_binding("shipment", scope.clone(), json!({"@path": "attempts"}));
+    let data = session
+        .processor()
+        .get("shipment")
+        .ok_or("missing shipment")?
+        .data_model();
+    let changed = data.subscribe("/draft/attempts")?;
+    let unrelated = data.subscribe("/draft/postalCodeCheck")?;
+    let saved = data.subscribe("/draft/saved")?;
+    assert_eq!(changed.values().try_recv()?, Some(json!(0)));
+    assert_eq!(unrelated.values().try_recv()?, Some(json!(false)));
+    assert_eq!(saved.values().try_recv()?, None);
     let action = session.run_action("shipment", scope.clone(), action, true);
 
     let (update, calls) = advance(&mut session, now)?;
@@ -180,6 +191,8 @@ fn scoped_action_effects_run_once_and_stop_after_an_error() -> Result<(), Box<dy
         .map_err(|_| "expected one remote validation")?;
     assert_eq!(validation.call_function.name, "validateAddress");
     assert_eq!(session.value(attempts), Some(json!(1)));
+    assert_eq!(changed.values().try_recv()?, Some(json!(1)));
+    assert_eq!(unrelated.values().try_iter().count(), 0);
     let (_, calls) = advance(&mut session, now)?;
     assert!(calls.is_empty());
     assert_eq!(session.value(attempts), Some(json!(1)));
@@ -222,6 +235,7 @@ fn scoped_action_effects_run_once_and_stop_after_an_error() -> Result<(), Box<dy
         .get("shipment")
         .ok_or("missing shipment")?;
     assert_eq!(surface.data_model().get("/draft/saved")?, None);
+    assert_eq!(saved.values().try_iter().count(), 0);
     assert_eq!(
         surface.data_model().get("/draft/attempts")?,
         Some(&json!(1))

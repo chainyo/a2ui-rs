@@ -170,6 +170,30 @@ fn wrapper_depth_is_independent_of_each_message_and_siblings_are_checked() -> Re
 }
 
 #[test]
+fn invalid_nested_bindings_identify_the_field_in_the_operation() -> Result {
+    let mut processor = processor()?;
+    processor.apply_json(&create())?;
+    let update = components(json!([{"id":"root","component":"Card","rows":[
+        {"name":"first"}, {"name":{"@path":"/bad~2"}}
+    ]}]));
+    let Err(a2ui_rs::validation::ProcessError::Validation {
+        source: json_error, ..
+    }) = processor.apply_json(&update)
+    else {
+        return Err("expected a rejected JSON binding".into());
+    };
+    let typed_error = processor
+        .apply(serde_json::from_value(update)?)
+        .err()
+        .ok_or("expected a rejected typed binding")?;
+    for error in [json_error, typed_error] {
+        let reply = serde_json::to_value(error.renderer_error("main"))?;
+        assert_eq!(reply["error"]["path"], "/components/0/rows/1/name/@path");
+    }
+    Ok(())
+}
+
+#[test]
 fn data_updates_reach_only_related_subscriptions() -> Result {
     let mut data = DataModel::default();
     data.set("/keep", json!(true))?;
@@ -182,7 +206,7 @@ fn data_updates_reach_only_related_subscriptions() -> Result {
         assert_eq!(subscriber.values().try_recv()?, None);
     }
     data.apply_initial(serde_json::from_value(
-        json!({"item":{"label":"A"},"items":2}),
+        json!({"item":{"label":"A"},"items":2,"missing":null}),
     )?);
     assert_eq!(root.values().try_iter().count(), 2);
     assert_eq!(data.get("/keep")?, Some(&json!(true)));

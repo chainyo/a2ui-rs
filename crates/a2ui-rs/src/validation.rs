@@ -467,15 +467,23 @@ impl MessageProcessor {
                     self.current_catalogs().require(Some(id))?;
                 }
                 if let Some(data) = &create.data_model {
-                    for value in data.values() {
+                    let base = Location::new().join("dataModel");
+                    for (key, value) in data {
+                        let field = base.join(key.as_str());
+                        validate_path(key, value, &field)?;
                         validate_nesting(
                             value,
+                            field,
                             OPERATION_FIELD_DEPTH + 1,
                             ValidationError::DataModelDepth,
                         )?;
                     }
                 }
-                validate_metadata_nesting(create.metadata.as_ref(), OPERATION_FIELD_DEPTH)?;
+                validate_metadata_nesting(
+                    create.metadata.as_ref(),
+                    &Location::new().join("metadata"),
+                    OPERATION_FIELD_DEPTH,
+                )?;
                 if let Some(components) = &mut create.components {
                     let catalogs = self.current_catalogs();
                     catalogs.normalize_components(create.catalog_id.as_deref(), components)?;
@@ -510,6 +518,7 @@ impl MessageProcessor {
             AgentToRenderer::UpdateDataModel(update) => {
                 validate_nesting(
                     &update.value,
+                    Location::new().join("value"),
                     OPERATION_FIELD_DEPTH,
                     ValidationError::DataModelDepth,
                 )?;
@@ -719,16 +728,23 @@ impl CatalogRegistry {
                     path: format!("{base}/component"),
                 });
             }
-            for property in component.properties.values() {
+            let location = Location::new().join("components").join(index);
+            for (name, property) in &component.properties {
+                let field = location.join(name.as_str());
+                validate_path(name, property, &field)?;
                 validate_nesting(
                     property,
+                    field,
                     COMPONENT_PROPERTY_DEPTH,
                     ValidationError::PayloadDepth,
                 )?;
             }
-            validate_metadata_nesting(component.metadata.as_ref(), COMPONENT_PROPERTY_DEPTH)?;
+            validate_metadata_nesting(
+                component.metadata.as_ref(),
+                &location.join("@metadata"),
+                COMPONENT_PROPERTY_DEPTH,
+            )?;
             let catalog = self.require(component.catalog_id.as_deref().or(default_catalog))?;
-            let location = Location::new().join("components").join(index);
             for (name, property) in &component.properties {
                 self.validate_calls(
                     property,
@@ -744,6 +760,7 @@ impl CatalogRegistry {
                     .map_err(|error| ValidationError::InvalidCall(error.to_string()))?;
                 validate_nesting(
                     &value,
+                    location.join("@accessibility"),
                     COMPONENT_PROPERTY_DEPTH,
                     ValidationError::PayloadDepth,
                 )?;
@@ -895,23 +912,27 @@ impl CatalogRegistry {
 
 fn validate_metadata_nesting(
     metadata: Option<&Metadata>,
+    location: &Location,
     depth: usize,
 ) -> Result<(), ValidationError> {
     if let Some(extensions) = metadata.and_then(|metadata| metadata.extensions.as_ref()) {
-        for value in extensions.as_object().values() {
-            validate_nesting(value, depth + 2, ValidationError::PayloadDepth)?;
+        let base = location.join("extensions");
+        for (key, value) in extensions.as_object() {
+            let field = base.join(key.as_str());
+            validate_path(key, value, &field)?;
+            validate_nesting(value, field, depth + 2, ValidationError::PayloadDepth)?;
         }
     }
     Ok(())
 }
 
-fn validate_path(key: &str, value: &Value) -> Result<(), ValidationError> {
+fn validate_path(key: &str, value: &Value, field: &Location) -> Result<(), ValidationError> {
     if matches!(key, "path" | "@path")
         && let Some(path) = value.as_str()
     {
         data_model::parse_pointer(&DataScope::default().resolve_path(path)).map_err(|source| {
             ValidationError::BindingPath {
-                path: format!("/{key}"),
+                path: field.to_string(),
                 source,
             }
         })?;
@@ -921,22 +942,29 @@ fn validate_path(key: &str, value: &Value) -> Result<(), ValidationError> {
 
 fn validate_nesting(
     value: &Value,
+    location: Location,
     depth: usize,
     error: ValidationError,
 ) -> Result<(), ValidationError> {
-    let mut pending = vec![(value, depth)];
-    while let Some((value, depth)) = pending.pop() {
+    let mut pending = vec![(value, location, depth)];
+    while let Some((value, location, depth)) = pending.pop() {
         if depth > MAX_PAYLOAD_DEPTH {
             return Err(error);
         }
         match value {
             Value::Object(object) => {
                 for (key, item) in object {
-                    validate_path(key, item)?;
-                    pending.push((item, depth + 1));
+                    let field = location.join(key.as_str());
+                    validate_path(key, item, &field)?;
+                    pending.push((item, field, depth + 1));
                 }
             }
-            Value::Array(array) => pending.extend(array.iter().map(|value| (value, depth + 1))),
+            Value::Array(array) => pending.extend(
+                array
+                    .iter()
+                    .enumerate()
+                    .map(|(index, value)| (value, location.join(index), depth + 1)),
+            ),
             _ => {}
         }
     }

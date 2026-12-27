@@ -82,15 +82,20 @@ impl DataModel {
     /// Merges initial data into the root object one key at a time.
     pub fn apply_initial(&mut self, initial: Map<String, Value>) {
         for (key, value) in initial {
-            if !self.root.is_object() {
-                self.root = Value::Object(Map::new());
-            }
-            if let Some(root) = self.root.as_object_mut() {
-                if value.is_null() {
-                    root.remove(&key);
-                } else {
-                    root.insert(key.clone(), value);
+            if value.is_null() {
+                if self
+                    .root
+                    .as_object_mut()
+                    .and_then(|root| root.remove(&key))
+                    .is_none()
+                {
+                    continue;
                 }
+            } else {
+                if !self.root.is_object() {
+                    self.root = Value::Object(Map::new());
+                }
+                self.root[&key] = value;
             }
             self.notify(&[key]);
         }

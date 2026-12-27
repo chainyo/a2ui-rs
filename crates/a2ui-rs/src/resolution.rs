@@ -119,6 +119,7 @@ impl DataScope {
 pub struct ActionContext<'a> {
     scope: &'a DataScope,
     data: &'a mut DataModel,
+    pub(crate) writes: Vec<(String, Value)>,
     urls: &'a crate::url_policy::UrlPolicy,
 }
 
@@ -128,7 +129,12 @@ impl<'a> ActionContext<'a> {
         data: &'a mut DataModel,
         urls: &'a crate::url_policy::UrlPolicy,
     ) -> Self {
-        Self { scope, data, urls }
+        Self {
+            scope,
+            data,
+            urls,
+            writes: Vec::new(),
+        }
     }
 
     /// Returns the policy for URLs that the action constructs.
@@ -152,7 +158,10 @@ impl<'a> ActionContext<'a> {
     /// # Errors
     /// Returns an error if the data model rejects the path or value.
     pub fn set(&mut self, path: &str, value: Value) -> Result<(), DataError> {
-        self.scope.write(self.data, path, value)
+        let path = self.scope.resolve_path(path);
+        self.data.set(&path, value.clone())?;
+        self.writes.push((path, value));
+        Ok(())
     }
 }
 
