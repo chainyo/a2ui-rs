@@ -5,10 +5,11 @@
     "Shipment": {
       "type": "object",
       "properties": {
+        "component": { "const": "Shipment" },
         "estimate": { "$ref": "common_types.json#/$defs/DynamicString" },
         "action": { "$ref": "common_types.json#/$defs/Action" }
       },
-      "required": ["estimate", "action"]
+      "required": ["component", "estimate", "action"]
     }
   },
   "functions": {
@@ -17,6 +18,7 @@
       "returnType": "string",
       "allowedCallers": "rendererOnly",
       "properties": {
+        "@call": { "const": "estimateDelivery" },
         "args": {
           "type": "object",
           "properties": {
@@ -26,7 +28,7 @@
           "additionalProperties": false
         }
       },
-      "required": ["args"]
+      "required": ["@call", "args"]
     }
   }
 }

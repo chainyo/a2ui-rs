@@ -1,8 +1,1 @@
-[
-  {
-    "suite": "core/agent_function_routing.yaml",
-    "case": "test_agent_routing_non_json_argument_fails_locally",
-    "status": "xfailed",
-    "reason": "Rust rejects non-finite values at the JSON boundary before the routing layer can return the fixture error."
-  }
-]
+[]

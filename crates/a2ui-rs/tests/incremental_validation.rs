@@ -21,6 +21,7 @@ fn register_catalog(processor: &mut MessageProcessor) -> Result<(), Box<dyn Erro
     panel["properties"]["component"]["const"] = json!("Panel");
     panel["allowedChildren"] = json!(["Column"]);
     catalog["components"]["Panel"] = panel;
+    catalog["$defs"]["anyFunction"] = json!({"not":{}});
     catalog["$defs"]["anyComponent"]["oneOf"]
         .as_array_mut()
         .ok_or("missing component union")?

@@ -5,7 +5,9 @@
 Initialize the upstream submodule before you run the tests.
 The Core harness uses the public Rust APIs for supported upstream cases.
 The lifecycle cases send decoded messages to `SurfaceStore::apply`.
-Catalog cases load schemas with `Catalog::from_json`.
+Catalog cases load complete documents with `Catalog::from_json`.
+Some Core fixtures supply partial schemas for local registration and catalog derivation.
+The harness compiles these fragments with `Catalog::from_schemas`.
 Validation cases send decoded messages to `MessageProcessor::apply_with_config`.
 Parser cases send templates to `expression::parse_template`.
 Resolution cases use `MessageProcessor` to read resolved properties and check function calls.
@@ -185,16 +187,11 @@ The Basic Catalog rejects a missing event name before it stores the component.
 The missing-name fixture expects `INVALID_ACTION` during dispatch.
 The harness verifies catalog rejection and keeps the dispatch assertion pending.
 
-## Fixture discrepancies
+## Non-finite arguments
 
-### Non-finite arguments
-
-The Core blueprint requires local rejection of resolved arguments that have no JSON form.
-The Rust JSON boundary rejects NaN and infinity before routing.
-The harness checks this boundary and verifies that finite arguments still route from a binding and an action.
-
-Use the routing diagnostic for runtimes that accept non-finite values during expression evaluation.
-Use JSON boundary rejection for runtimes with JSON-only values.
+The JSON decoder rejects NaN and infinity.
+The routing test also passes these values to `RoutingSession::call` before JSON conversion.
+It checks the local `EXPRESSION_ERROR` and the absence of outbound calls for a binding and an action.
 
 ## Updates
 

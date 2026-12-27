@@ -33,6 +33,7 @@ pub enum NodeActionError {
 impl RoutingSession<'_> {
     /// Queues a catalog action from a mounted node's property.
     ///
+    /// Supply a property name or a JSON Pointer such as `/rows/0/tap`.
     /// Call `advance` to resolve the action in the node's data scope.
     /// An event includes the node's component ID and the supplied dispatch metadata.
     ///
@@ -52,14 +53,30 @@ impl RoutingSession<'_> {
             .get(surface)
             .and_then(|tree| tree.entries.get(&id))
             .ok_or(NodeActionError::UnknownNode(id))?;
-        let payload = entry
+        let component = self
+            .processor()
+            .get(surface)
+            .and_then(|model| model.component(&entry.node.component_id))
+            .ok_or(NodeActionError::UnknownNode(id))?;
+        let payload = if entry
             .evaluations
             .get(property)
-            .filter(|binding| binding.is_action)
-            .and_then(|_| self.processor().get(surface))
-            .and_then(|model| model.component(&entry.node.component_id))
-            .and_then(|component| component.properties.get(property))
-            .ok_or_else(|| NodeActionError::NotAction(property.to_owned()))?;
+            .is_some_and(|binding| binding.is_action)
+        {
+            component.properties.get(property)
+        } else if entry.node.actions.contains(property) {
+            property.strip_prefix('/').and_then(|pointer| {
+                let key = pointer.split('/').next()?;
+                let name = key.replace("~1", "/").replace("~0", "~");
+                component
+                    .properties
+                    .get(&name)?
+                    .pointer(pointer.strip_prefix(key)?)
+            })
+        } else {
+            None
+        }
+        .ok_or_else(|| NodeActionError::NotAction(property.to_owned()))?;
 
         let scope = entry.node.scope.clone();
         let action = serde_json::from_value::<NodeAction>(payload.clone())?;

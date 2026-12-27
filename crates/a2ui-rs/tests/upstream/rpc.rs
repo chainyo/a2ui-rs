@@ -244,7 +244,7 @@ fn execute_inbound(
         let catalog = catalogs
             .entry(id)
             .or_insert_with(|| json!({"protocolVersion": "1.0", "catalogId": id, "functions": {}}));
-        let mut schema = json!({"type": "object", "properties": {"args": {"type": "object"} }});
+        let mut schema = json!({"type":"object","required":["@call"],"returnType":"any","properties":{"@call":{"const":name},"args":{"type":"object"}}});
         for key in ["allowedCallers", "requiresUserActivation"] {
             if let Some(value) = meta.get(key) {
                 schema[key] = value.clone();

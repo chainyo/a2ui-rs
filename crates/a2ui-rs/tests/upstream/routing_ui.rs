@@ -189,8 +189,8 @@ fn create_session(
                 .push(json!({"$ref": format!("#/functions/{name}")}));
         }
         catalog["functions"][name] = json!({
-            "returnType": function["returnType"],
-            "properties": {"args": {"type": "object"}}
+            "type":"object","required":["@call"],"returnType": function["returnType"],
+            "properties": {"@call":{"const":name},"args": {"type": "object"}}
         });
         let effect = &function["effect"]["setData"];
         let path = effect["path"]
@@ -478,8 +478,8 @@ pub(super) fn execute_local_action(upstream: &Path, case: &Case) -> Result<(), T
     let catalog = json!({
         "protocolVersion": "1.0", "catalogId": catalog_id,
         "functions": {
-            "incrementCounter": {"properties": {"args": {"type": "object"}}},
-            "failingAction": {"properties": {"args": {"type": "object"}}}
+            "incrementCounter": {"type":"object","required":["@call"],"returnType":"void","properties": {"@call":{"const":"incrementCounter"},"args": {"type": "object"}}},
+            "failingAction": {"type":"object","required":["@call"],"returnType":"void","properties": {"@call":{"const":"failingAction"},"args": {"type": "object"}}}
         }
     });
     let mut session = RoutingSession::new(RpcHandler::default(), functions);

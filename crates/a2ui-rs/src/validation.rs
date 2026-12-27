@@ -21,6 +21,8 @@ use crate::resolution::{
 };
 use crate::surface::{Surface, SurfaceError, SurfaceStore};
 
+mod batch;
+
 pub(crate) const MAX_EXPANDED_NODES: usize = 10_000;
 const MAX_COMPONENT_DEPTH: usize = 50;
 const MAX_PAYLOAD_DEPTH: usize = 50;
@@ -47,6 +49,12 @@ pub struct ValidationConfig {
 }
 
 impl ValidationConfig {
+    /// Checks streamed components before all references are available.
+    pub const STREAMING: Self = Self {
+        allow_unknown_elements: false,
+        ..Self::RELAXED
+    };
+
     /// Allows incomplete component graphs and unknown element types.
     pub const RELAXED: Self = Self {
         allow_missing_root: true,
@@ -56,13 +64,39 @@ impl ValidationConfig {
     };
 }
 
+/// Limits for v1.0 topology checks and incoming operations.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct ValidationLimits {
+    /// The component ID at the root of the graph.
+    pub root_id: String,
+    /// The maximum number of edges from the root. The global limit is 50.
+    pub max_depth: usize,
+    /// The permitted wire operation names. Omit this list to permit all operations.
+    pub allowed_messages: Option<BTreeSet<String>>,
+}
+
+impl Default for ValidationLimits {
+    fn default() -> Self {
+        Self {
+            root_id: "root".to_owned(),
+            max_depth: MAX_COMPONENT_DEPTH,
+            allowed_messages: None,
+        }
+    }
+}
+
 /// Validates incoming messages and stores the resulting surfaces.
 ///
 /// The default processor accepts incomplete graphs and unknown element types.
 /// Supply a configuration to check graph topology.
 #[derive(Default)]
 pub struct MessageProcessor {
+    pub(crate) rpc: crate::rpc::RpcState,
+    limits: ValidationLimits,
+    changed: BTreeMap<String, BTreeSet<String>>,
     store: SurfaceStore,
+    responses: Vec<RendererToAgentMessage>,
     catalogs: CatalogRegistry,
     topologies: BTreeMap<String, Topology>,
     config: Option<ValidationConfig>,
@@ -76,6 +110,100 @@ impl MessageProcessor {
             config: Some(config),
             ..Self::default()
         }
+    }
+
+    /// Sets the operation and graph limits. Enables topology checks.
+    #[must_use]
+    pub fn with_limits(mut self, mut limits: ValidationLimits) -> Self {
+        limits.max_depth = limits.max_depth.min(MAX_COMPONENT_DEPTH);
+        self.limits = limits;
+        self.config.get_or_insert(ValidationConfig::RELAXED);
+        self.topologies.clear();
+        self
+    }
+
+    pub(crate) fn check_operation(
+        &self,
+        operation: &AgentToRenderer,
+    ) -> Result<(), ValidationError> {
+        let name = match operation {
+            AgentToRenderer::CreateSurface(_) => "createSurface",
+            AgentToRenderer::UpdateComponents(_) => "updateComponents",
+            AgentToRenderer::UpdateDataModel(_) => "updateDataModel",
+            AgentToRenderer::DeleteSurface(_) => "deleteSurface",
+            AgentToRenderer::CallRendererFunction(_) => "callRendererFunction",
+            AgentToRenderer::AgentFunctionResponse(_) => "agentFunctionResponse",
+        };
+        if self
+            .limits
+            .allowed_messages
+            .as_ref()
+            .is_some_and(|names| !names.contains(name))
+        {
+            return Err(ValidationError::DisallowedMessage(name));
+        }
+        Ok(())
+    }
+
+    /// Checks the current stream boundary on all surfaces.
+    ///
+    /// Use [`ValidationConfig::STREAMING`] while the messages arrive.
+    /// Only components added or replaced since the last successful check
+    /// must be reachable. A failure keeps the set of changed components.
+    ///
+    /// # Errors
+    /// Returns an error for an incomplete or invalid graph.
+    pub fn validate_complete(&mut self) -> Result<(), ValidationError> {
+        let empty = BTreeSet::new();
+        for (id, surface) in self.store.iter() {
+            if surface.components().is_empty() {
+                continue;
+            }
+            let mut graph = BTreeMap::new();
+            for component in surface.components() {
+                graph.insert(
+                    component.id.as_str(),
+                    self.catalogs
+                        .graph_node(surface.catalog_id(), component, None)?,
+                );
+            }
+            validate_graph(
+                &graph,
+                Some(ValidationConfig::default()),
+                &self.limits,
+                Some(self.changed.get(id).unwrap_or(&empty)),
+            )?;
+        }
+        self.changed.clear();
+        Ok(())
+    }
+
+    /// Clears the reachability history after the host accepts an incomplete stream.
+    ///
+    /// The next boundary still checks all roots, references, and cycles.
+    pub fn acknowledge_changes(&mut self, surface_id: &str) {
+        self.changed.remove(surface_id);
+    }
+
+    /// Returns each missing reference as a parent ID and a child ID.
+    #[must_use]
+    pub fn validate_references(&self, id: &str) -> Vec<(String, String)> {
+        let mut missing = Vec::new();
+        if let Some(surface) = self.get(id) {
+            for component in surface.components() {
+                if let Ok(node) = self
+                    .catalogs
+                    .graph_node(surface.catalog_id(), component, None)
+                {
+                    for (child, _) in node.children {
+                        if surface.component(&child).is_none() {
+                            missing.push((component.id.clone(), child));
+                        }
+                    }
+                }
+            }
+        }
+        missing
     }
 
     /// Sets the URL policy for all surfaces on this processor.
@@ -96,9 +224,16 @@ impl MessageProcessor {
     /// # Errors
     /// Returns an error if a catalog with the same ID is already registered.
     pub fn add_catalog(&mut self, catalog: Catalog) -> Result<(), ValidationError> {
+        if self.rpc.disposed {
+            return Err(ValidationError::Disposed);
+        }
         self.catalogs
             .insert(catalog)
             .map_err(ValidationError::DuplicateCatalog)
+    }
+
+    pub(crate) fn root_id(&self) -> &str {
+        &self.limits.root_id
     }
 
     pub(crate) fn current_catalogs(&self) -> &CatalogRegistry {
@@ -127,7 +262,9 @@ impl MessageProcessor {
                 inline_catalogs: include_inline_catalogs.then(|| {
                     catalogs
                         .iter()
-                        .map(|catalog| catalog.as_json().clone())
+                        .filter_map(|catalog| {
+                            crate::protocol::InlineCatalog::try_from(*catalog).ok()
+                        })
                         .collect()
                 }),
             },
@@ -186,8 +323,11 @@ impl MessageProcessor {
         let surface = self
             .get(surface_id)
             .ok_or_else(|| SurfaceError::UnknownSurface(surface_id.to_owned()))?;
-        Resolver::new(surface, self.current_catalogs(), functions)
-            .component_tree(surface, surface_id)
+        Resolver::new(surface, self.current_catalogs(), functions).component_tree(
+            surface,
+            surface_id,
+            self.root_id(),
+        )
     }
 
     /// Writes a bound value to the surface data model.
@@ -241,32 +381,34 @@ impl MessageProcessor {
         input: &Value,
         config: Option<ValidationConfig>,
     ) -> Result<(), ProcessError> {
-        let messages = if let Some(messages) = input.as_array() {
-            messages.as_slice()
-        } else if let Some(object) = input.as_object()
-            && object.contains_key("messages")
-        {
-            object
-                .get("messages")
-                .filter(|_| object.len() == 1)
-                .and_then(Value::as_array)
-                .ok_or(ProcessError::InvalidBatch)?
-        } else {
-            std::slice::from_ref(input)
-        };
-        let decoded: Vec<AgentToRendererMessage> = messages
-            .iter()
-            .enumerate()
-            .map(|(index, message)| {
-                serde_json::from_value(message.clone())
-                    .map_err(|source| ProcessError::Envelope { index, source })
-            })
-            .collect::<Result<_, _>>()?;
+        let decoded = batch::decode(input, config)?;
         for (index, message) in decoded.into_iter().enumerate() {
             self.apply_message(message, config)
                 .map_err(|source| ProcessError::Validation { index, source })?;
         }
         Ok(())
+    }
+
+    pub(crate) fn decode_batch(
+        &self,
+        input: &Value,
+    ) -> Result<Vec<AgentToRendererMessage>, ProcessError> {
+        batch::decode(input, self.config)
+    }
+
+    /// Takes the renderer replies in message order.
+    ///
+    /// The standalone processor uses the default local functions.
+    /// Use [`crate::routing::RoutingSession::receive_batch`] for a live session.
+    pub fn take_responses(&mut self) -> Vec<RendererToAgentMessage> {
+        std::mem::take(&mut self.responses)
+    }
+
+    pub(crate) fn clear_surfaces(&mut self) {
+        self.store = SurfaceStore::default();
+        self.topologies.clear();
+        self.responses.clear();
+        self.changed.clear();
     }
 
     /// Validates and applies one protocol message.
@@ -293,13 +435,30 @@ impl MessageProcessor {
 
     fn apply_message(
         &mut self,
-        mut message: AgentToRendererMessage,
+        message: AgentToRendererMessage,
         config: Option<ValidationConfig>,
     ) -> Result<(), ValidationError> {
-        let AgentToRendererMessage::V1(operation) = &mut message;
+        let AgentToRendererMessage::V1(operation) = message;
+        self.check_operation(&operation)?;
+        if let AgentToRenderer::AgentFunctionResponse(response) = operation {
+            self.rpc.expire(std::time::Instant::now());
+            self.rpc.settle(response);
+            return Ok(());
+        }
+        if self.rpc.disposed {
+            return Err(ValidationError::Disposed);
+        }
+        self.apply_surface_or_call(operation, config)
+    }
+
+    fn apply_surface_or_call(
+        &mut self,
+        mut operation: AgentToRenderer,
+        config: Option<ValidationConfig>,
+    ) -> Result<(), ValidationError> {
         let mut topology = None;
         let mut deleted = None;
-        match operation {
+        match &mut operation {
             AgentToRenderer::CreateSurface(create) => {
                 if self.get(&create.surface_id).is_some() {
                     return Err(SurfaceError::DuplicateSurface(create.surface_id.clone()).into());
@@ -308,15 +467,23 @@ impl MessageProcessor {
                     self.current_catalogs().require(Some(id))?;
                 }
                 if let Some(data) = &create.data_model {
-                    for value in data.values() {
+                    let base = Location::new().join("dataModel");
+                    for (key, value) in data {
+                        let field = base.join(key.as_str());
+                        validate_path(key, value, &field)?;
                         validate_nesting(
                             value,
+                            field,
                             OPERATION_FIELD_DEPTH + 1,
                             ValidationError::DataModelDepth,
                         )?;
                     }
                 }
-                validate_metadata_nesting(create.metadata.as_ref(), OPERATION_FIELD_DEPTH)?;
+                validate_metadata_nesting(
+                    create.metadata.as_ref(),
+                    &Location::new().join("metadata"),
+                    OPERATION_FIELD_DEPTH,
+                )?;
                 if let Some(components) = &mut create.components {
                     let catalogs = self.current_catalogs();
                     catalogs.normalize_components(create.catalog_id.as_deref(), components)?;
@@ -325,6 +492,7 @@ impl MessageProcessor {
                         None,
                         components,
                         config,
+                        &self.limits,
                     )? {
                         topology = Some((create.surface_id.clone(), index));
                     }
@@ -342,6 +510,7 @@ impl MessageProcessor {
                     Some((surface, current)),
                     &update.components,
                     config,
+                    &self.limits,
                 )? {
                     topology = Some((update.surface_id.clone(), index));
                 }
@@ -349,6 +518,7 @@ impl MessageProcessor {
             AgentToRenderer::UpdateDataModel(update) => {
                 validate_nesting(
                     &update.value,
+                    Location::new().join("value"),
                     OPERATION_FIELD_DEPTH,
                     ValidationError::DataModelDepth,
                 )?;
@@ -364,17 +534,44 @@ impl MessageProcessor {
                 }
             }
             AgentToRenderer::DeleteSurface(delete) => deleted = Some(delete.surface_id.clone()),
-            _ => {}
+            AgentToRenderer::CallRendererFunction(call) => {
+                let reply = self.renderer_response(call, &LocalFunctions::default());
+                self.responses.push(reply);
+                return Ok(());
+            }
+            AgentToRenderer::AgentFunctionResponse(_) => return Ok(()),
         }
-        self.store.apply(message)?;
+        let changed = changed_components(&operation);
+        self.store.apply(AgentToRendererMessage::V1(operation))?;
+        if let Some((id, changes)) = changed {
+            self.changed.entry(id).or_default().extend(changes);
+        }
         if let Some((id, index)) = topology {
             self.topologies.insert(id, index);
         }
         if let Some(id) = deleted {
+            self.rpc.cancel_surface_calls(&id);
             self.topologies.remove(&id);
+            self.changed.remove(&id);
         }
         Ok(())
     }
+}
+
+fn changed_components(operation: &AgentToRenderer) -> Option<(String, Vec<String>)> {
+    let (id, batch) = match operation {
+        AgentToRenderer::CreateSurface(create) => (&create.surface_id, create.components.as_ref()?),
+        AgentToRenderer::UpdateComponents(update) => (&update.surface_id, &update.components),
+        _ => return None,
+    };
+    Some((
+        id.clone(),
+        batch
+            .as_slice()
+            .iter()
+            .map(|component| component.id.clone())
+            .collect(),
+    ))
 }
 
 impl CatalogRegistry {
@@ -445,6 +642,7 @@ impl CatalogRegistry {
         current: Option<(&Surface, Option<&Topology>)>,
         batch: &Components,
         config: Option<ValidationConfig>,
+        limits: &ValidationLimits,
     ) -> Result<Option<Topology>, ValidationError> {
         let mut ids = BTreeSet::new();
         for component in batch.as_slice() {
@@ -466,7 +664,9 @@ impl CatalogRegistry {
             );
         }
         if let Some((surface, index)) = current {
-            if index.is_some_and(|index| index.accepts_leaves(self, surface, &graph, config)) {
+            if limits.root_id == "root"
+                && index.is_some_and(|index| index.accepts_leaves(self, surface, &graph, config))
+            {
                 return Ok(None);
             }
             for component in surface.components() {
@@ -478,7 +678,7 @@ impl CatalogRegistry {
                 }
             }
         }
-        let can_attach_leaf = validate_graph(&graph, config)?;
+        let can_attach_leaf = validate_graph(&graph, config, limits, None)?;
         Ok(Some(Topology::new(&graph, config, can_attach_leaf)))
     }
 
@@ -528,16 +728,23 @@ impl CatalogRegistry {
                     path: format!("{base}/component"),
                 });
             }
-            for property in component.properties.values() {
+            let location = Location::new().join("components").join(index);
+            for (name, property) in &component.properties {
+                let field = location.join(name.as_str());
+                validate_path(name, property, &field)?;
                 validate_nesting(
                     property,
+                    field,
                     COMPONENT_PROPERTY_DEPTH,
                     ValidationError::PayloadDepth,
                 )?;
             }
-            validate_metadata_nesting(component.metadata.as_ref(), COMPONENT_PROPERTY_DEPTH)?;
+            validate_metadata_nesting(
+                component.metadata.as_ref(),
+                &location.join("@metadata"),
+                COMPONENT_PROPERTY_DEPTH,
+            )?;
             let catalog = self.require(component.catalog_id.as_deref().or(default_catalog))?;
-            let location = Location::new().join("components").join(index);
             for (name, property) in &component.properties {
                 self.validate_calls(
                     property,
@@ -553,6 +760,7 @@ impl CatalogRegistry {
                     .map_err(|error| ValidationError::InvalidCall(error.to_string()))?;
                 validate_nesting(
                     &value,
+                    location.join("@accessibility"),
                     COMPONENT_PROPERTY_DEPTH,
                     ValidationError::PayloadDepth,
                 )?;
@@ -704,31 +912,59 @@ impl CatalogRegistry {
 
 fn validate_metadata_nesting(
     metadata: Option<&Metadata>,
+    location: &Location,
     depth: usize,
 ) -> Result<(), ValidationError> {
     if let Some(extensions) = metadata.and_then(|metadata| metadata.extensions.as_ref()) {
-        for value in extensions.as_object().values() {
-            validate_nesting(value, depth + 2, ValidationError::PayloadDepth)?;
+        let base = location.join("extensions");
+        for (key, value) in extensions.as_object() {
+            let field = base.join(key.as_str());
+            validate_path(key, value, &field)?;
+            validate_nesting(value, field, depth + 2, ValidationError::PayloadDepth)?;
         }
+    }
+    Ok(())
+}
+
+fn validate_path(key: &str, value: &Value, field: &Location) -> Result<(), ValidationError> {
+    if matches!(key, "path" | "@path")
+        && let Some(path) = value.as_str()
+    {
+        data_model::parse_pointer(&DataScope::default().resolve_path(path)).map_err(|source| {
+            ValidationError::BindingPath {
+                path: field.to_string(),
+                source,
+            }
+        })?;
     }
     Ok(())
 }
 
 fn validate_nesting(
     value: &Value,
+    location: Location,
     depth: usize,
     error: ValidationError,
 ) -> Result<(), ValidationError> {
-    let mut pending = vec![(value, depth)];
-    while let Some((value, depth)) = pending.pop() {
+    let mut pending = vec![(value, location, depth)];
+    while let Some((value, location, depth)) = pending.pop() {
         if depth > MAX_PAYLOAD_DEPTH {
             return Err(error);
         }
         match value {
             Value::Object(object) => {
-                pending.extend(object.values().map(|value| (value, depth + 1)));
+                for (key, item) in object {
+                    let field = location.join(key.as_str());
+                    validate_path(key, item, &field)?;
+                    pending.push((item, field, depth + 1));
+                }
             }
-            Value::Array(array) => pending.extend(array.iter().map(|value| (value, depth + 1))),
+            Value::Array(array) => pending.extend(
+                array
+                    .iter()
+                    .enumerate()
+                    .map(|(index, value)| (value, location.join(index), depth + 1)),
+            ),
             _ => {}
         }
     }
@@ -867,9 +1103,13 @@ impl Node<'_> {
 fn validate_graph(
     graph: &BTreeMap<&str, Node<'_>>,
     config: Option<ValidationConfig>,
+    limits: &ValidationLimits,
+    changed: Option<&BTreeSet<String>>,
 ) -> Result<bool, ValidationError> {
-    if let Some(root) = graph.get("root") {
-        validate_parent("root", root, "Surface", "Surface", || root.path(""))?;
+    if let Some(root) = graph.get(limits.root_id.as_str()) {
+        validate_parent(&limits.root_id, root, "Surface", "Surface", || {
+            root.path("")
+        })?;
     } else if config.is_some_and(|rules| !rules.allow_missing_root) {
         return Err(ValidationError::MissingRoot);
     }
@@ -914,21 +1154,33 @@ fn validate_graph(
     let mut heights = BTreeMap::new();
     let mut active = BTreeSet::new();
     let mut orphan = None;
-    if graph.contains_key("root") {
-        walk(graph, "root", 0, &mut heights, &mut active)?;
+    if graph.contains_key(limits.root_id.as_str()) {
+        walk(
+            graph,
+            &limits.root_id,
+            0,
+            limits.max_depth,
+            &mut heights,
+            &mut active,
+        )?;
         if !config.allow_orphan_components {
-            orphan = graph.keys().find(|id| !heights.contains_key(*id)).copied();
+            orphan = graph
+                .keys()
+                .find(|id| {
+                    !heights.contains_key(*id) && changed.is_none_or(|ids| ids.contains(**id))
+                })
+                .copied();
         }
     }
     for &id in graph.keys() {
-        walk(graph, id, 0, &mut heights, &mut active)?;
+        walk(graph, id, 0, limits.max_depth, &mut heights, &mut active)?;
     }
     if let Some(id) = orphan {
         Err(ValidationError::Orphan(id.to_owned()))
     } else {
         Ok(heights
             .values()
-            .all(|bounds| bounds.height <= MAX_COMPONENT_DEPTH))
+            .all(|bounds| bounds.height <= limits.max_depth))
     }
 }
 
@@ -983,14 +1235,15 @@ fn walk<'a>(
     graph: &'a BTreeMap<&str, Node<'_>>,
     id: &'a str,
     depth: usize,
+    max_depth: usize,
     cache: &mut BTreeMap<&'a str, Bounds>,
     active: &mut BTreeSet<&'a str>,
 ) -> Result<Bounds, ValidationError> {
-    if depth > MAX_COMPONENT_DEPTH {
+    if depth > max_depth {
         return Err(ValidationError::ComponentDepth);
     }
     if let Some(&bounds) = cache.get(id) {
-        if depth + bounds.height - 1 > MAX_COMPONENT_DEPTH {
+        if depth + bounds.height - 1 > max_depth {
             return Err(ValidationError::ComponentDepth);
         }
         return Ok(bounds);
@@ -1003,7 +1256,7 @@ fn walk<'a>(
         // Count each reference. A missing child occupies one place until its definition arrives.
         for (child, _) in &node.children {
             if graph.contains_key(child.as_str()) {
-                let below = walk(graph, child, depth + 1, cache, active)?;
+                let below = walk(graph, child, depth + 1, max_depth, cache, active)?;
                 bounds.height = bounds.height.max(1 + below.height);
                 bounds.size += below.size;
             } else {
@@ -1022,7 +1275,7 @@ fn walk<'a>(
 /// An error from an incoming JSON message or batch.
 #[derive(Debug, Error)]
 pub enum ProcessError {
-    /// The batch wrapper must contain only a `messages` array.
+    /// The batch wrapper must contain a `messages` array.
     #[error("Invalid messages batch")]
     InvalidBatch,
     /// The message does not have a valid v1.0 envelope.
@@ -1049,6 +1302,12 @@ pub enum ProcessError {
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum ValidationError {
+    /// The processor is closed.
+    #[error("The message processor is disposed")]
+    Disposed,
+    /// The processor does not permit this operation.
+    #[error("Operation '{0}' is not allowed")]
+    DisallowedMessage(&'static str),
     /// A surface state operation failed.
     #[error(transparent)]
     Surface(#[from] SurfaceError),

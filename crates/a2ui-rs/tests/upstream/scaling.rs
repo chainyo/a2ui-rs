@@ -147,7 +147,15 @@ fn run_once(
         TimingConfig::Relaxed => MessageProcessor::new(ValidationConfig::RELAXED),
     };
     for document in documents {
-        processor.add_catalog(Catalog::from_json(document.clone(), common)?)?;
+        // The composition fixture supplies only the component union.
+        let catalog = if document.get("functions").is_none()
+            && document["$defs"].get("anyFunction").is_none()
+        {
+            Catalog::from_schemas(document.clone(), common)?
+        } else {
+            Catalog::from_json(document.clone(), common)?
+        };
+        processor.add_catalog(catalog)?;
     }
     let timer = Instant::now();
     let result = processor.apply_json(payload);

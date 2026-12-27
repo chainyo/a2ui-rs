@@ -57,7 +57,9 @@ The wire schemas check the envelope. The processor checks each component and fun
 Component properties and function arguments depend on their catalog, so their values remain JSON data.
 Use catalog validation for catalog names, component properties, and function arguments.
 Use topology validation for component relationships.
-Timestamp fields require a string. The caller must supply a valid date-time value.
+The SDK checks action timestamps against the JSON Schema `date-time` format on input and output.
+The wire version must be `1.0`. Catalog versions can include a compatible patch number.
+Use `InlineCatalog::try_from` to check a catalog before you include it in renderer capabilities.
 
 Parsing errors use Serde's error interface.
 See [Conformance](conformance.md) for test commands and report fields.

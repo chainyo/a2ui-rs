@@ -114,7 +114,8 @@ fn catalog_preserves_extension_values_and_rejects_invalid_metadata() -> Result<(
     let metadata = json!({"extensions": {"配送": {"priority": 2}}});
     catalog["metadata"] = metadata.clone();
     catalog["functions"]["legacy"] = json!({
-        "type":"object", "returnType":"void", "deprecated":true, "x-deprecated-reason":"Use save"
+        "type":"object", "properties":{"@call":{"const":"legacy"}}, "required":["@call"],
+        "returnType":"void", "deprecated":true, "x-deprecated-reason":"Use save"
     });
     let mut invalid = catalog.clone();
     invalid["functions"]["legacy"]["deprecated"] = json!("true");

@@ -5,7 +5,9 @@ use std::time::Instant;
 use a2ui_rs::catalog::Catalog;
 use a2ui_rs::protocol::{FunctionCall, RendererToAgent, RendererToAgentMessage};
 use a2ui_rs::resolution::{DataScope, LocalFunctions};
-use a2ui_rs::routing::{EvaluationId, EventAction, RoutingSession};
+use a2ui_rs::routing::{
+    CallContext, EvaluationId, EventAction, HostArgument, HostCall, RoutingSession,
+};
 use a2ui_rs::rpc::RpcHandler;
 use serde::Deserialize;
 use serde::de::{MapAccess, Visitor};
@@ -24,11 +26,6 @@ pub(super) fn supports(suite: &str, case: &Case) -> bool {
         || (suite == "core/agent_function_routing.yaml"
             && case.action == "route_agent_function"
             && case.protocol_version.as_deref() == Some("1.0"))
-}
-
-pub(super) fn non_json_argument_fixture(suite: &str, case: &Case) -> bool {
-    suite == "core/agent_function_routing.yaml"
-        && case.name == "test_agent_routing_non_json_argument_fails_locally"
 }
 
 pub(super) fn execute(upstream: &Path, case: &Case) -> Result<(), TestError> {
@@ -86,7 +83,7 @@ pub(super) fn execute(upstream: &Path, case: &Case) -> Result<(), TestError> {
         calls: Vec::new(),
         observed: Vec::new(),
     };
-    if non_json_argument_fixture("core/agent_function_routing.yaml", case) {
+    if case.name == "test_agent_routing_non_json_argument_fails_locally" {
         return assert_non_json_arguments(case, &mut driver);
     }
     for (index, step) in case.steps.iter().enumerate() {
@@ -112,7 +109,7 @@ fn assert_non_json_arguments(case: &Case, driver: &mut Driver) -> Result<(), Tes
     {
         return Err("unexpected non-finite fixture steps".into());
     }
-    for (step, literal, finite) in [(binding, "NaN", 123), (action, "Infinity", 124)] {
+    for (step, literal) in [(binding, "NaN"), (action, "Infinity")] {
         let call = &step["evaluate"];
         let name = call["@call"].as_str().ok_or("missing function name")?;
         let token = call["args"]["amount"]
@@ -147,14 +144,27 @@ fn assert_non_json_arguments(case: &Case, driver: &mut Driver) -> Result<(), Tes
                 );
             }
         }
-        driver.step(
-            &json!({
-                "evaluate": {"@call": name, "args": {"amount": finite}},
-                "as": step["as"],
-                "expectOutbound": [{"@call": name, "catalogId": catalog, "args": {"amount": finite}}],
-            }),
-            None,
-        )?;
+        let context = if step["as"] == "action" {
+            CallContext::Action {
+                user_activated: true,
+            }
+        } else {
+            CallContext::Binding
+        };
+        let id = driver.session.call(
+            "main",
+            DataScope::default(),
+            HostCall {
+                name: name.to_owned(),
+                catalog_id: None,
+                args: [("amount".to_owned(), HostArgument::Number(value))].into(),
+            },
+            context,
+        );
+        if matches!(context, CallContext::Binding) {
+            driver.observed.push(id);
+        }
+        driver.check_update(step)?;
     }
     Ok(())
 }
@@ -190,8 +200,9 @@ fn build_session(upstream: &Path, case: &Case) -> Result<RoutingSession<'static>
         }
         for (name, spec) in spec["agentFunctions"].as_object().into_iter().flatten() {
             let mut schema = json!({
+                "type":"object","returnType":"any",
                 "properties": {"@call": {"const": name}, "args": spec["args"]},
-                "required": ["args"],
+                "required": ["@call","args"],
             });
             for key in ["returnType", "requiresUserActivation", "allowedCallers"] {
                 if let Some(value) = spec.get(key) {

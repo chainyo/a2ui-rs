@@ -115,6 +115,9 @@ impl Tick<'_, '_, '_> {
         let location = Location::default();
         let mut mounted_rule = None;
         let result = match &evaluation.task {
+            Task::InvalidCall { name, .. } => Err(RoutingError::expression(format!(
+                "Non-finite argument for '{name}'"
+            ))),
             Task::Binding(value)
             | Task::Check(value)
             | Task::FunctionAction { call: value, .. } => {
@@ -265,6 +268,12 @@ impl Tick<'_, '_, '_> {
         metadata: Option<&Metadata>,
         progress: &mut EventProgress,
     ) -> EvalResult {
+        if !crate::protocol::valid_time(&event.timestamp) {
+            return Err(RoutingError::new(
+                "INVALID_ACTION",
+                "Invalid action timestamp",
+            ));
+        }
         if event.name.is_empty() {
             return Err(RoutingError::new(
                 "INVALID_ACTION",
@@ -741,20 +750,17 @@ impl Tick<'_, '_, '_> {
             } else {
                 args
             };
-            let value = action(
-                args,
-                &mut ActionContext::new(context.scope, &mut data, policy),
-            )
-            .map_err(|error| RoutingError::new("EXECUTION_ERROR", error))?;
+            let mut action_context = ActionContext::new(context.scope, &mut data, policy);
+            let value = action(args, &mut action_context)
+                .map_err(|error| RoutingError::new("EXECUTION_ERROR", error))?;
+            let writes = action_context.writes;
             if &data != original {
-                self.rpc
-                    .write_binding(
-                        context.surface,
-                        &DataScope::default(),
-                        "/",
-                        data.root().clone(),
-                    )
-                    .map_err(|error| RoutingError::new("EXECUTION_ERROR", error.to_string()))?;
+                // Commit the validated writes only after the action succeeds.
+                for (path, value) in writes {
+                    self.rpc
+                        .write_binding(context.surface, &DataScope::default(), &path, value)
+                        .map_err(|error| RoutingError::new("EXECUTION_ERROR", error.to_string()))?;
+                }
                 self.state.bump(context.surface);
             }
             return Ok(value);
@@ -825,8 +831,7 @@ impl Tick<'_, '_, '_> {
             RoutingError::expression(format!("No local implementation for '{}'", call.name))
         })?;
         let id = loop {
-            self.state.next_call += 1;
-            let id = format!("a2ui-route-{}", self.state.next_call);
+            let id = uuid::Uuid::new_v4().to_string();
             if !self.rpc.used_call_id(&id) {
                 break id;
             }

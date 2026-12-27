@@ -42,7 +42,7 @@ fn setup(now: Instant) -> Result<(RpcHandler, Fixture), Box<dyn Error>> {
     let fixture: Fixture =
         serde_json::from_str(include_str!("../../../fixtures/local/rpc-session.json"))?;
     let mut handler = RpcHandler::default();
-    handler.add_catalog(Catalog::from_json(fixture.catalog.clone(), &common)?)?;
+    handler.add_catalog(Catalog::from_schemas(fixture.catalog.clone(), &common)?)?;
     for create in fixture.surfaces.clone() {
         assert!(
             handler
@@ -92,7 +92,7 @@ fn inbound_rpc_checks_all_static_arguments_before_invoking_handlers() -> Result<
     let common = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/upstream/specification/v1_0/json/common_types.json");
     let common = serde_json::from_slice(&fs::read(common)?)?;
-    let catalog = Catalog::from_json(
+    let catalog = Catalog::from_schemas(
         json!({
             "protocolVersion": "1.0",
             "catalogId": "example:warehouse",

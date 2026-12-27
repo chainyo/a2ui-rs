@@ -65,7 +65,7 @@ The default policy permits all HTTP and HTTPS hosts.
 Use an allowlist to restrict the hosts for media, navigation, and embedded content.
 The SDK applies the URL policy only to component properties with URL annotations and to the `openUrl` action.
 
-Save the [v1.0 Basic Catalog](https://raw.githubusercontent.com/a2ui-project/a2ui/1ff5fdafe9b0d2d8ea310ef5e7ebc7742e12bd9d/catalogs/basic/v1/catalog.json) as `catalog.json` in your project root.
+Save the [v1.0 Basic Catalog](https://raw.githubusercontent.com/a2ui-project/a2ui/dcc9f1820f6daacb2b8cd78ef2aa630c7f517651/catalogs/basic/v1/catalog.json) as `catalog.json` in your project root.
 Add the JSON parser with `cargo add serde_json`.
 Run this example from the project root.
 
@@ -121,7 +121,7 @@ The protocol version stays at A2UI v1.0.
    Earlier catalogs can load without URL annotations. The SDK cannot check unmarked media properties.
    For custom catalogs, set `x-a2ui-url-context` to `media`, `navigation`, or `embed` on each URL property schema.
 3. Use `Catalog::from_document(document)` to load the catalog with the common types schema from the SDK.
-   If you use `Catalog::from_json`, supply the matching [common types schema](https://github.com/a2ui-project/a2ui/blob/1ff5fdafe9b0d2d8ea310ef5e7ebc7742e12bd9d/specification/v1_0/json/common_types.json).
+   If you use `Catalog::from_json`, supply the matching [common types schema](https://github.com/a2ui-project/a2ui/blob/dcc9f1820f6daacb2b8cd78ef2aa630c7f517651/specification/v1_0/json/common_types.json).
 4. Remove `Action.extra` from struct literals. Set `catalog_id` to `None` for the default catalog.
    For other catalogs, use `Some(id)`. Put application data in `context` or `metadata.extensions`.
 5. Add a fallback arm (`_ => ...`) to matches on `ValidationError` and `ResolveError`. Both enums are now non-exhaustive.

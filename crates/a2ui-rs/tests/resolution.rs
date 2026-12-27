@@ -29,7 +29,7 @@ fn resolves_nested_collections_and_validates_local_calls() -> Result<(), Box<dyn
     ))?;
     let mut processor = MessageProcessor::default();
     for catalog in fixture.catalogs {
-        processor.add_catalog(Catalog::from_json(catalog, &common)?)?;
+        processor.add_catalog(Catalog::from_schemas(catalog, &common)?)?;
     }
     processor.apply(fixture.create)?;
 

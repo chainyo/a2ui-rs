@@ -22,7 +22,13 @@ pub(super) fn execute(upstream: &Path, case: &Case, common: &Value) -> Result<()
         (None, None, Some("basic")) => read_json(upstream, BASIC_PATH)?,
         _ => return Err("expected one catalog input".into()),
     };
-    let result = Catalog::from_json(document.clone(), common);
+    // Inline Core cases supply partial schemas. File cases supply catalog documents.
+    let load = if case.catalog.is_some() || case.action == "derive" {
+        Catalog::from_schemas
+    } else {
+        Catalog::from_json
+    };
+    let result = load(document.clone(), common);
     if case.action == "from_json" {
         return assert_loaded(result, case);
     }
@@ -30,7 +36,7 @@ pub(super) fn execute(upstream: &Path, case: &Case, common: &Value) -> Result<()
     match case.action.as_str() {
         "round_trip" => {
             assert_schema(catalog.as_json(), &document)?;
-            let reloaded = Catalog::from_json(
+            let reloaded = load(
                 serde_json::from_slice(&serde_json::to_vec(catalog.as_json())?)?,
                 common,
             )?;

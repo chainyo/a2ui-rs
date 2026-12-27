@@ -157,8 +157,8 @@ fn session() -> Result<(RoutingSession<'static>, Instant, Vec<NodeId>), Box<dyn 
         ]
     });
     catalog["functions"]["saveShipment"] = json!({
-        "returnType": "string", "requiresUserActivation": true,
-        "properties": {"args": {
+        "type":"object","required":["@call"],"returnType": "string", "requiresUserActivation": true,
+        "properties": {"@call":{"const":"saveShipment"},"args": {
             "type": "object", "properties": {"name": {"$ref": "common_types.json#/$defs/DynamicString"}},
             "required": ["name"]
         }}

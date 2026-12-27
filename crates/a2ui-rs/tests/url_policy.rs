@@ -48,7 +48,7 @@ fn checks_annotation_targets_and_rejects_unsupported_references() -> Result<(), 
     let common = common_types_schema();
     let mut catalog = json!({
         "protocolVersion":"1.0", "catalogId":"example",
-        "$defs":{"Link":{"type":"string"}},
+        "$defs":{"Link":{"type":"string"},"anyComponent":{"oneOf":[{"$ref":"#/components/Card"}]},"anyFunction":{"not":{}}},
         "components":{"Card":{"type":"object","properties":{
             "component":{"const":"Card"},"link":schema
         },"required":["component"]}}
@@ -81,7 +81,7 @@ fn mounted_warnings_follow_each_blocked_url_until_recovery() -> Result<(), Box<d
     let mut session = RoutingSession::new(RpcHandler::new(processor), LocalFunctions::default());
     session.add_catalog(Catalog::from_document(json!({
         "protocolVersion":"1.0", "catalogId":"example",
-        "components":{"Gallery":{"properties":{
+        "components":{"Gallery":{"type":"object","properties":{
             "component":{"const":"Gallery"},
             "images":{"$ref":"common_types.json#/$defs/DynamicStringList","x-a2ui-url-context":"media"}
         },"required":["component", "images"]}}

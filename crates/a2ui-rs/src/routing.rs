@@ -30,6 +30,36 @@ pub use tree::{
 const CACHE_LIMIT: usize = 256;
 const ACCESSIBILITY_PROPERTY: &str = "@accessibility";
 
+/// An argument from the host before conversion to JSON.
+pub enum HostArgument {
+    /// A JSON value, including an explicit null.
+    Json(Value),
+    /// A number that must be finite.
+    Number(f64),
+}
+
+/// A function invocation from the host.
+pub struct HostCall {
+    /// The function name.
+    pub name: String,
+    /// The catalog ID. Omit it to use the surface default.
+    pub catalog_id: Option<String>,
+    /// The arguments by name.
+    pub args: BTreeMap<String, HostArgument>,
+}
+
+/// The evaluation context of a host call.
+#[derive(Clone, Copy)]
+pub enum CallContext {
+    /// A reactive expression.
+    Binding,
+    /// A function action.
+    Action {
+        /// The user started the action.
+        user_activated: bool,
+    },
+}
+
 /// Identifies a mounted binding, check, or action.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct EvaluationId(u64);
@@ -163,6 +193,24 @@ impl<'f> RoutingSession<'f> {
         self.rpc.add_catalog(catalog)
     }
 
+    /// Applies a nested batch in order and delivers each reply immediately.
+    ///
+    /// # Errors
+    /// A decode error leaves the batch unapplied. A state error stops processing.
+    pub fn receive_batch(
+        &mut self,
+        input: &Value,
+        now: Instant,
+        mut reply: impl FnMut(RendererToAgentMessage),
+    ) -> Result<(), ReceiveError> {
+        for message in self.processor().decode_batch(input)? {
+            if let Some(response) = self.receive(message, now)? {
+                reply(response);
+            }
+        }
+        Ok(())
+    }
+
     /// Applies an incoming message. Call `advance` to publish expression and node changes.
     ///
     /// Use [`ReceiveError::renderer_error_for_surface`] to report supported surface errors.
@@ -217,6 +265,48 @@ impl<'f> RoutingSession<'f> {
         self.rpc.write_binding(surface, scope, path, value)?;
         self.state.bump(surface);
         Ok(())
+    }
+
+    /// Queues a host call without converting non-finite numbers to JSON null.
+    ///
+    /// The next update reports an expression error for an invalid argument.
+    pub fn call(
+        &mut self,
+        surface: &str,
+        scope: DataScope,
+        call: HostCall,
+        context: CallContext,
+    ) -> EvaluationId {
+        let mut args = serde_json::Map::new();
+        for (key, arg) in call.args {
+            let value = match arg {
+                HostArgument::Json(value) => value,
+                HostArgument::Number(number) => {
+                    let Some(number) = serde_json::Number::from_f64(number) else {
+                        return self.mount(
+                            surface,
+                            scope,
+                            Task::InvalidCall {
+                                name: call.name,
+                                context,
+                            },
+                        );
+                    };
+                    Value::Number(number)
+                }
+            };
+            args.insert(key, value);
+        }
+        let mut expression = serde_json::json!({"@call":call.name,"args":args});
+        if let Some(id) = call.catalog_id {
+            expression["catalogId"] = Value::String(id);
+        }
+        match context {
+            CallContext::Binding => self.mount_binding(surface, scope, expression),
+            CallContext::Action { user_activated } => {
+                self.run_action(surface, scope, expression, user_activated)
+            }
+        }
     }
 
     /// Mounts a reactive binding.
@@ -472,6 +562,10 @@ impl<'f> RoutingSession<'f> {
 }
 
 enum Task {
+    InvalidCall {
+        name: String,
+        context: CallContext,
+    },
     Binding(Value),
     Property {
         component: String,
@@ -504,7 +598,15 @@ impl Task {
     }
 
     fn imperative(&self) -> bool {
-        matches!(self, Self::FunctionAction { .. } | Self::Event { .. })
+        matches!(
+            self,
+            Self::FunctionAction { .. }
+                | Self::Event { .. }
+                | Self::InvalidCall {
+                    context: CallContext::Action { .. },
+                    ..
+                }
+        )
     }
 
     fn activated(&self) -> bool {
@@ -593,7 +695,6 @@ enum Flight {
 
 #[derive(Default)]
 struct RouterState {
-    next_call: u64,
     surfaces: BTreeMap<String, SurfaceCalls>,
 }
 
