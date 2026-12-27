@@ -5,27 +5,30 @@
     "ContactForm": {
       "type": "object",
       "properties": {
+        "component": { "const": "ContactForm" },
         "children": {
           "type": "array",
           "items": { "$ref": "common_types.json#/$defs/ComponentId" }
         },
         "preview": { "$ref": "common_types.json#/$defs/DynamicString" }
       },
-      "required": ["children", "preview"]
+      "required": ["component", "children", "preview"]
     },
     "TextField": {
       "type": "object",
       "properties": {
+        "component": { "const": "TextField" },
         "value": { "$ref": "common_types.json#/$defs/DynamicString" }
       },
-      "required": ["value"]
+      "required": ["component", "value"]
     },
     "Button": {
       "type": "object",
       "properties": {
+        "component": { "const": "Button" },
         "action": { "$ref": "common_types.json#/$defs/Action" }
       },
-      "required": ["action"]
+      "required": ["component", "action"]
     }
   }
 }
