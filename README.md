@@ -112,6 +112,47 @@ The policy permits `shop.example.com` for navigation only.
 The image URL resolves to `null` because the media list permits only `cdn.example.com` on port 443.
 See [URL policy](https://github.com/chainyo/a2ui-rs/blob/main/docs/architecture.md#url-policy) for custom catalogs, warnings, and URL rewrites.
 
+## Upgrade from 0.5.x to 0.6.0
+
+Set the `a2ui-rs` dependency version to `"0.6"` in `Cargo.toml`.
+Keep the features that your application uses.
+Keep `"version": "1.0"` in A2UI messages.
+
+### Rust API changes
+
+- `RendererCapabilitiesV1::inline_catalogs` now has the type `Option<Vec<InlineCatalog>>`.
+  Import `a2ui_rs::protocol::InlineCatalog`.
+  Convert each JSON document with `InlineCatalog::try_from(document)?`.
+  Use `catalog.as_json()` to read the document.
+- Add `actions` and `bindings` to `MountedNode` struct literals.
+  The `actions` set contains JSON Pointers to actions.
+  The `bindings` map relates JSON Pointers to absolute data paths.
+  Use `..` in patterns that omit these fields.
+- Add a match arm for `ReceiveError::Batch(_)` to exhaustive matches on `ReceiveError`.
+
+### Custom catalogs
+
+`Catalog::from_document` and `Catalog::from_json` now check the v1.0 catalog declarations.
+
+1. Add `component` to the `required` array of each component schema.
+   Set `properties.component.const` to the component name.
+   See the [contact form catalog](https://github.com/chainyo/a2ui-rs/blob/main/crates/a2ui-rs/examples/headless_form/catalog.json).
+2. Add `@call` to the `required` array of each function schema.
+   Set `properties.@call.const` to the function name.
+   Specify the `returnType` for each function.
+3. If the catalog has `$defs`, include `anyComponent` and `anyFunction` in `$defs`.
+
+Use `Catalog::from_schemas(document, &common_types)` only for trusted local schemas that omit these declarations.
+
+### Actions and function calls
+
+- Use RFC 3339 timestamps for actions, for example `2026-01-01T12:00:00Z`.
+  The SDK checks timestamps when it reads, writes, or dispatches actions.
+- `RoutingSession` now generates a version 4 UUID for each outbound call.
+  Copy the call ID into the reply without changes.
+- Use `MessageProcessor::take_responses()` to collect replies to incoming function calls.
+  For registered host functions, use [`RoutingSession::receive_batch`](https://github.com/chainyo/a2ui-rs/blob/main/docs/architecture.md#bidirectional-rpc).
+
 ## Upgrade from 0.4.x to 0.5.0
 
 The protocol version stays at A2UI v1.0.

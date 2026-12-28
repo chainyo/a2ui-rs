@@ -77,10 +77,24 @@ fn main() -> Result<(), Box<dyn Error>> {
         .and_then(|node| node.properties.get("preview"))
         .ok_or("The updated preview is absent")?;
     println!("Updated name: {}", preview.value);
-    let [event @ RendererToAgentMessage::V1(RendererToAgent::Action(_))] = messages.as_slice()
+    let [event @ RendererToAgentMessage::V1(RendererToAgent::Action(action))] = messages.as_slice()
     else {
         return Err("Submitting the form must send one action".into());
     };
+    if preview.value != "Riley"
+        || action.name != "submitContact"
+        || action.context.get("name") != Some(&preview.value)
+    {
+        return Err("The preview and the submitContact action must have the updated name".into());
+    }
     println!("{}", serde_json::to_string(event)?);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn submits_the_updated_name() -> Result<(), Box<dyn std::error::Error>> {
+        super::main()
+    }
 }
